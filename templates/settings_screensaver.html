@@ -229,7 +229,7 @@
 <body>
     {% include 'fragments/side_nav.html' %}
     <script src="{{ url_for('static', filename='js/side_nav.js') }}"></script>
-    <script src="{{ url_for('static', filename='js/screensaver.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/screensaver.js') }}?v=20261130a"></script>
     <header>
         <div class="header-content" style="display:flex;align-items:center;justify-content:space-between;background:linear-gradient(135deg,var(--cr-header-bg-1) 0%,var(--cr-header-bg-2) 100%);padding:0.75rem 1.5rem;border-bottom:1px solid var(--cr-surface-border);">
             <h2 style="color: var(--cr-text-primary);">Chores and Rewards - Settings</h2>
@@ -329,7 +329,11 @@
                                 <label class="notify-checkbox-label">
                                     <input type="checkbox" name="screensaver_overlay_chores" {% if screensaver.screensaver_overlay_chores == 'true' %}checked{% endif %}> Show today's chore summary
                                 </label>
+                                <label class="notify-checkbox-label">
+                                    <input type="checkbox" name="screensaver_lite" {% if screensaver.screensaver_lite == 'true' %}checked{% endif %}> Lite mode for a slow tablet
+                                </label>
                             </div>
+                            <p class="ss-field-hint">Lite mode cuts slide animation and plays photos only. Videos stay in the library but are not played. Turn this on for the Blaupunkt calendar if the slideshow stutters.</p>
                         </div>
 
                         <div style="display:flex;gap:0.75rem;align-items:center;flex-wrap:wrap;">
@@ -389,15 +393,30 @@
             if (hint) hint.style.display = galleryOpen ? 'none' : '';
         }
 
+        function releaseGridMedia() {
+            grid.querySelectorAll('video').forEach(video => {
+                try { video.pause(); } catch (e) { /* ignore */ }
+                const src = video.getAttribute('src') || '';
+                video.removeAttribute('src');
+                try { video.load(); } catch (e) { /* ignore */ }
+                if (src.indexOf('blob:') === 0) {
+                    try { URL.revokeObjectURL(src); } catch (e) { /* ignore */ }
+                }
+            });
+        }
+
         function clearGrid() {
+            releaseGridMedia();
             grid.innerHTML = '';
             grid.classList.remove('is-open');
         }
 
         function renderGrid() {
             updateCount();
+            releaseGridMedia();
             if (!galleryOpen) {
-                clearGrid();
+                grid.innerHTML = '';
+                grid.classList.remove('is-open');
                 return;
             }
             grid.classList.add('is-open');
@@ -469,16 +488,17 @@
             fetch('/api/screensaver/delete', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ filename: filenameFromUrl(url) })
+                body: JSON.stringify({ filename: filenameFromUrl(url), url: url })
             })
-            .then(res => res.json())
-            .then(data => {
-                if (data.success) {
-                    photoUrls = photoUrls.filter(u => u !== url);
-                    renderGrid();
-                } else {
-                    alert(data.error || 'Failed to delete file.');
+            .then(res => res.json().then(data => ({ ok: res.ok, data })).catch(() => ({ ok: false, data: {} })))
+            .then(({ data }) => {
+                if (Array.isArray(data.photos)) photoUrls = data.photos;
+                releaseGridMedia();
+                renderGrid();
+                if (window.ChoresScreensaver && typeof window.ChoresScreensaver.reload === 'function') {
+                    window.ChoresScreensaver.reload();
                 }
+                if (!data.success) alert(data.error || 'Failed to delete file.');
             })
             .catch(() => alert('Failed to delete file.'));
         }
@@ -549,8 +569,11 @@
             fetch('/api/screensaver/clear', { method: 'POST' })
                 .then(res => res.json())
                 .then(data => {
-                    if (data.success) { photoUrls = []; renderGrid(); }
-                    else { alert(data.error || 'Failed to clear media.'); }
+                    if (Array.isArray(data.photos)) photoUrls = data.photos;
+                    else if (data.success) photoUrls = [];
+                    releaseGridMedia();
+                    renderGrid();
+                    if (!data.success) alert(data.error || 'Failed to clear media.');
                 })
                 .catch(() => alert('Failed to clear media.'));
         });
@@ -561,7 +584,7 @@
                 return;
             }
             const script = document.createElement('script');
-            script.src = "{{ url_for('static', filename='js/screensaver.js') }}";
+            script.src = "{{ url_for('static', filename='js/screensaver.js') }}?v=20261130a";
             script.onload = () => window.ChoresScreensaver && window.ChoresScreensaver.preview();
             document.body.appendChild(script);
         });

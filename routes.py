@@ -27,7 +27,8 @@ import os
 import uuid
 import random
 import time as _time
-from urllib.parse import quote
+from urllib.parse import quote, unquote
+from contextlib import contextmanager
 import re
 import json as _json
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
@@ -1504,6 +1505,8 @@ SCREENSAVER_DEFAULTS = {
     'screensaver_order': 'shuffle',
     'screensaver_overlay_clock': 'true',
     'screensaver_overlay_chores': 'false',
+    # Photos only, no slide animation. For the weak kitchen calendar.
+    'screensaver_lite': 'false',
 }
 
 
@@ -1525,36 +1528,248 @@ def _save_screensaver_photos(photos):
     AppSetting.set('screensaver_photos_json', _json.dumps(photos))
 
 
-def _sync_screensaver_photos():
-    """Drop missing files from the saved list and pick up new images/videos in the folder."""
-    upload_folder = _screensaver_upload_folder()
-    photos = _get_screensaver_photos()
+@contextmanager
+def _screensaver_mutation():
+    """One writer at a time, including across gunicorn workers.
+
+    The list and the files have to change together. A config poll used to
+    re-add a file that was still on disk after its list entry had been removed.
+    """
+    folder = _screensaver_upload_folder()
+    fd = os.open(os.path.join(folder, '.lock'), os.O_CREAT | os.O_RDWR, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield folder
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+
+
+def _screensaver_basename(raw):
+    """Last path segment, without rewriting spaces or unicode.
+
+    secure_filename turns "family photo.jpg" into "family_photo.jpg", which
+    then does not match the stored name and the delete returns file-not-found
+    while the picture stays on screen.
+    """
+    if not isinstance(raw, str):
+        return ''
+    name = unquote(raw.strip())
+    if '://' in name:
+        name = name.split('://', 1)[-1]
+        name = name.split('/', 1)[-1] if '/' in name else name
+    name = name.split('?', 1)[0].split('#', 1)[0]
+    name = name.replace('\\', '/').rsplit('/', 1)[-1].strip()
+    if not name or name in ('.', '..') or name.startswith('.'):
+        return ''
+    if '\x00' in name or '/' in name or '\\' in name:
+        return ''
+    if filename_has_executable_extension(name):
+        return ''
+    return name
+
+
+def _screensaver_names_match(stored, requested):
+    left = _screensaver_basename(stored) if isinstance(stored, str) else ''
+    right = _screensaver_basename(requested) if isinstance(requested, str) else ''
+    if not left or not right:
+        return False
+    if left == right or left.lower() == right.lower():
+        return True
+    secured_left = secure_filename(left)
+    secured_right = secure_filename(right)
+    return bool(secured_left and secured_right and secured_left.lower() == secured_right.lower())
+
+
+def _safe_media_path(folder, filename):
+    name = _screensaver_basename(filename)
+    if not name:
+        return None
+    folder_real = os.path.realpath(folder)
+    path = os.path.realpath(os.path.join(folder_real, name))
+    if path != folder_real and not path.startswith(folder_real + os.sep):
+        return None
+    return path
+
+
+def _remove_media_file(folder, filename):
+    """Delete one screensaver file. A file that is already gone is success."""
+    path = _safe_media_path(folder, filename)
+    if path is None:
+        return False
+    if not os.path.lexists(path):
+        return True
+    try:
+        os.remove(path)
+    except OSError:
+        return False
+    return not os.path.lexists(path)
+
+
+def _load_removed_names(folder):
+    path = os.path.join(folder, '.removed.json')
+    try:
+        with open(path, 'r', encoding='utf-8') as handle:
+            data = _json.load(handle)
+    except (OSError, ValueError):
+        return []
+    if not isinstance(data, list):
+        return []
+    return [name for name in data if isinstance(name, str) and name]
+
+
+def _save_removed_names(folder, names):
+    unique = []
+    seen = set()
+    for name in names:
+        cleaned = _screensaver_basename(name)
+        if not cleaned or cleaned in seen:
+            continue
+        seen.add(cleaned)
+        unique.append(cleaned)
+    unique = unique[-200:]
+    path = os.path.join(folder, '.removed.json')
+    tmp = path + '.tmp'
+    try:
+        with open(tmp, 'w', encoding='utf-8') as handle:
+            _json.dump(unique, handle)
+        os.replace(tmp, path)
+    except OSError:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+
+
+def _remember_removed(folder, names):
+    current = _load_removed_names(folder)
+    _save_removed_names(folder, current + list(names))
+
+
+def _is_removed_name(filename, removed):
+    return any(_screensaver_names_match(filename, name) for name in removed)
+
+
+def _prune_missing_entries(photos, folder):
+    """Drop list entries whose files are already gone."""
     kept = []
     changed = False
     for photo in photos:
+        if not isinstance(photo, dict):
+            changed = True
+            continue
         filename = photo.get('filename') or ''
-        if filename and os.path.isfile(os.path.join(upload_folder, filename)):
+        path = _safe_media_path(folder, filename)
+        if path and os.path.isfile(path):
             kept.append(photo)
         else:
             changed = True
-    known = {p.get('filename') for p in kept}
-    try:
-        names = os.listdir(upload_folder)
-    except OSError:
-        names = []
-    for filename in sorted(names):
-        ext = os.path.splitext(filename)[1].lower()
-        if (
-            filename_has_executable_extension(filename)
-            or ext not in SCREENSAVER_ALLOWED_EXTS
-            or filename in known
-        ):
-            continue
-        kept.append({'filename': filename, 'uploaded_at': datetime.utcnow().isoformat()})
-        changed = True
+    return kept, changed
+
+
+def _sync_screensaver_photos_unlocked(folder, adopt=True):
+    """Drop dangling list entries, then adopt new files in the folder.
+
+    Adopt is how a file copied into the folder (FTP) joins the slideshow.
+    Names recorded in .removed.json are not adopted, so a picture that was
+    removed cannot come back on the next config poll. The file is left on
+    disk until Scan Folder, which clears that record and picks it up again.
+    """
+    photos, changed = _prune_missing_entries(_get_screensaver_photos(), folder)
+    removed_left = _load_removed_names(folder)
+    if adopt:
+        known = {p.get('filename') for p in photos}
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            names = []
+        for filename in sorted(names):
+            if filename.startswith('.'):
+                continue
+            ext = os.path.splitext(filename)[1].lower()
+            if (
+                filename_has_executable_extension(filename)
+                or ext not in SCREENSAVER_ALLOWED_EXTS
+                or filename in known
+                or _is_removed_name(filename, removed_left)
+            ):
+                continue
+            photos.append({'filename': filename, 'uploaded_at': datetime.utcnow().isoformat()})
+            known.add(filename)
+            changed = True
     if changed:
-        _save_screensaver_photos(kept)
-    return kept
+        _save_screensaver_photos(photos)
+    return photos
+
+
+def _sync_screensaver_photos():
+    """Drop missing files from the saved list and pick up new images/videos in the folder."""
+    with _screensaver_mutation() as folder:
+        return _sync_screensaver_photos_unlocked(folder)
+
+
+def _delete_screensaver_media(folder, requested):
+    """Remove the file and the list entry together.
+
+    A missing file still clears its list entry. A file with no list entry is
+    still deleted. Both already gone is success, so a second tap does not
+    report file-not-found while the card stays on screen.
+    """
+    photos, pruned = _prune_missing_entries(_get_screensaver_photos(), folder)
+    matches = [p for p in photos if _screensaver_names_match(p.get('filename') or '', requested)]
+    try:
+        disk_names = [
+            name for name in os.listdir(folder)
+            if not name.startswith('.') and _screensaver_names_match(name, requested)
+        ]
+    except OSError:
+        disk_names = []
+    disk_names = [
+        name for name in disk_names
+        if os.path.splitext(name)[1].lower() in SCREENSAVER_ALLOWED_EXTS
+        and not filename_has_executable_extension(name)
+        and os.path.isfile(os.path.join(folder, name))
+    ]
+    if not matches and not disk_names:
+        if pruned:
+            _save_screensaver_photos(photos)
+        return {
+            'success': True,
+            'photos': _screensaver_photo_urls(photos),
+            'removed': False,
+        }
+
+    targets = []
+    for photo in matches:
+        name = photo.get('filename') or ''
+        if name and name not in targets:
+            targets.append(name)
+    for name in disk_names:
+        if name not in targets:
+            targets.append(name)
+
+    failed = [name for name in targets if not _remove_media_file(folder, name)]
+    remaining = []
+    for photo in photos:
+        name = photo.get('filename') or ''
+        if not _screensaver_names_match(name, requested):
+            remaining.append(photo)
+            continue
+        path = _safe_media_path(folder, name)
+        if path and os.path.isfile(path):
+            remaining.append(photo)
+    _save_screensaver_photos(remaining)
+    if not failed:
+        _remember_removed(folder, targets)
+    removed = not failed
+    payload = {
+        'success': removed,
+        'photos': _screensaver_photo_urls(remaining),
+        'removed': removed,
+    }
+    if failed:
+        payload['error'] = 'Could not delete the file'
+    return payload
 
 
 def _get_screensaver_settings():
@@ -1602,6 +1817,7 @@ def settings_screensaver():
             AppSetting.set('screensaver_order', order if order in SCREENSAVER_ORDERS else 'shuffle')
             AppSetting.set('screensaver_overlay_clock', 'true' if request.form.get('screensaver_overlay_clock') else 'false')
             AppSetting.set('screensaver_overlay_chores', 'true' if request.form.get('screensaver_overlay_chores') else 'false')
+            AppSetting.set('screensaver_lite', 'true' if request.form.get('screensaver_lite') else 'false')
             log_activity('settings_updated', 'Screensaver settings were updated')
             success = 'Screensaver settings saved.'
         except Exception as e:
@@ -1631,6 +1847,7 @@ def api_screensaver_config():
         'order': settings['screensaver_order'],
         'overlay_clock': settings['screensaver_overlay_clock'] == 'true',
         'overlay_chores': settings['screensaver_overlay_chores'] == 'true',
+        'lite': settings.get('screensaver_lite') == 'true',
         'photos': _screensaver_photo_urls(photos),
     })
 
@@ -1702,22 +1919,23 @@ def api_screensaver_upload():
             files = [single]
     if not files:
         return jsonify({'success': False, 'error': 'No files provided'}), 400
-    upload_folder = _screensaver_upload_folder()
-    photos = _get_screensaver_photos()
     added = 0
-    for file in files:
-        ext = safe_stored_extension(file.filename, SCREENSAVER_ALLOWED_EXTS)
-        if not ext:
-            continue
-        unique_filename = f"ss_{uuid.uuid4().hex[:12]}{ext}"
-        file.save(os.path.join(upload_folder, unique_filename))
-        photos.append({'filename': unique_filename, 'uploaded_at': datetime.utcnow().isoformat()})
-        added += 1
-    if not added:
-        return jsonify({'success': False, 'error': 'No valid files were uploaded (jpg, png, gif, webp, mp4, webm, mov)'}), 400
-    _save_screensaver_photos(photos)
+    with _screensaver_mutation() as upload_folder:
+        photos = _get_screensaver_photos()
+        for file in files:
+            ext = safe_stored_extension(file.filename, SCREENSAVER_ALLOWED_EXTS)
+            if not ext:
+                continue
+            unique_filename = f"ss_{uuid.uuid4().hex[:12]}{ext}"
+            file.save(os.path.join(upload_folder, unique_filename))
+            photos.append({'filename': unique_filename, 'uploaded_at': datetime.utcnow().isoformat()})
+            added += 1
+        if not added:
+            return jsonify({'success': False, 'error': 'No valid files were uploaded (jpg, png, gif, webp, mp4, webm, mov)'}), 400
+        _save_screensaver_photos(photos)
+        photo_urls = _screensaver_photo_urls(photos)
     log_activity('settings_updated', f'{added} screensaver media file(s) uploaded')
-    return jsonify({'success': True, 'photos': _screensaver_photo_urls(photos), 'added': added})
+    return jsonify({'success': True, 'photos': photo_urls, 'added': added})
 
 
 @routes_bp.route('/api/screensaver/delete', methods=['POST'])
@@ -1726,21 +1944,15 @@ def api_screensaver_delete():
     if _guard:
         return _guard
     data = request.get_json(silent=True) or {}
-    filename = secure_filename(data.get('filename', ''))
-    if not filename:
+    requested = _screensaver_basename(data.get('filename') or data.get('url') or '')
+    if not requested:
         return jsonify({'success': False, 'error': 'filename required'}), 400
-    photos = _get_screensaver_photos()
-    remaining = [p for p in photos if p.get('filename') != filename]
-    if len(remaining) == len(photos):
-        return jsonify({'success': False, 'error': 'File not found'}), 404
-    _save_screensaver_photos(remaining)
-    path = os.path.join(_screensaver_upload_folder(), filename)
-    if os.path.exists(path):
-        try:
-            os.remove(path)
-        except OSError:
-            pass
-    return jsonify({'success': True, 'photos': _screensaver_photo_urls(remaining)})
+    with _screensaver_mutation() as folder:
+        payload = _delete_screensaver_media(folder, requested)
+    if payload.get('removed'):
+        log_activity('settings_updated', 'A screensaver photo or video was removed')
+    status = 200 if payload.get('success') else 500
+    return jsonify(payload), status
 
 
 @routes_bp.route('/api/screensaver/rescan', methods=['POST'])
@@ -1751,8 +1963,11 @@ def api_screensaver_rescan():
     _guard = _adult_required()
     if _guard:
         return _guard
-    before = {p.get('filename') for p in _get_screensaver_photos()}
-    photos = _sync_screensaver_photos()
+    with _screensaver_mutation() as folder:
+        # Scan Folder is the explicit way to bring a previously removed file back.
+        _save_removed_names(folder, [])
+        before = {p.get('filename') for p in _get_screensaver_photos()}
+        photos = _sync_screensaver_photos_unlocked(folder)
     added = sum(1 for p in photos if p.get('filename') not in before)
     if added:
         log_activity('settings_updated', f'{added} screensaver media file(s) found by folder scan')
@@ -1764,18 +1979,47 @@ def api_screensaver_clear():
     _guard = _adult_required()
     if _guard:
         return _guard
-    upload_folder = _screensaver_upload_folder()
-    for p in _get_screensaver_photos():
-        filename = p.get('filename', '')
-        path = os.path.join(upload_folder, filename)
-        if filename and os.path.exists(path):
-            try:
-                os.remove(path)
-            except OSError:
-                pass
-    _save_screensaver_photos([])
-    log_activity('settings_updated', 'All screensaver media files were cleared')
-    return jsonify({'success': True, 'photos': []})
+    with _screensaver_mutation() as upload_folder:
+        photos = _get_screensaver_photos()
+        names = []
+        for photo in photos:
+            filename = photo.get('filename') or ''
+            if filename and filename not in names:
+                names.append(filename)
+        try:
+            present = os.listdir(upload_folder)
+        except OSError:
+            present = []
+        for filename in present:
+            if filename.startswith('.'):
+                continue
+            ext = os.path.splitext(filename)[1].lower()
+            if ext not in SCREENSAVER_ALLOWED_EXTS or filename_has_executable_extension(filename):
+                continue
+            if filename not in names:
+                names.append(filename)
+        failed = []
+        removed_ok = []
+        for filename in names:
+            if _remove_media_file(upload_folder, filename):
+                removed_ok.append(filename)
+            else:
+                failed.append(filename)
+        remaining = [
+            {'filename': filename, 'uploaded_at': ''}
+            for filename in failed
+        ]
+        _save_screensaver_photos(remaining)
+        if removed_ok:
+            _remember_removed(upload_folder, removed_ok)
+        photo_urls = _screensaver_photo_urls(remaining)
+    if not failed:
+        log_activity('settings_updated', 'All screensaver media files were cleared')
+    return jsonify({
+        'success': not failed,
+        'photos': photo_urls,
+        'error': 'Could not delete every file' if failed else None,
+    })
 
 
 # API endpoint to list all image files in static/images (for the quiz editor)

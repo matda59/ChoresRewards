@@ -6,11 +6,40 @@
         window.REWARD_SYSTEM = "{{ reward_system }}";
         window.APP_TIMEZONE  = {{ timezone | tojson }};
     </script>
-    <script>
+        <script>
         // Apply saved theme before first paint to avoid a flash of the wrong theme
         (function () {
             var t = localStorage.getItem('cr-theme') || 'dark';
             document.documentElement.setAttribute('data-theme', t);
+        })();
+        </script>
+        <script>
+        // Hide every section except the one in the hash before first paint.
+        // section_views.js then takes the hidden ones out of the document.
+        (function () {
+            var known = {
+                'dashboard-section': 1,
+                'notes-kanban-section': 1,
+                'rewards-section': 1,
+                'events-section': 1,
+                'meal-planner-section': 1,
+                'shopping-list-section': 1,
+                'meal-library-section': 1,
+                'kanban': 1,
+                'add-chores-section': 1,
+                'create-reward-section': 1,
+                'redeemed-section': 1,
+                'organise-section': 1
+            };
+            var hash = '';
+            try { hash = decodeURIComponent((location.hash || '').replace(/^#/, '')); } catch (e) { hash = ''; }
+            var id = known[hash] ? hash : 'dashboard-section';
+            var style = document.createElement('style');
+            style.id = 'cr-boot-views';
+            style.textContent = 'html[data-boot-view] [data-app-view]{content-visibility:hidden;contain-intrinsic-size:1px 480px}'
+                + 'html[data-boot-view] [data-app-view="' + id + '"]{content-visibility:visible}';
+            document.head.appendChild(style);
+            document.documentElement.setAttribute('data-boot-view', id);
         })();
     </script>
         <noscript>
@@ -59,6 +88,8 @@
                                     } catch (e) {}
                                     if (document.body.classList.contains('play-widget-open')) return;
                                     if (document.body.classList.contains('visual-timer-open')) return;
+                                    if (document.body.classList.contains('cr-screensaver-active')) return;
+                                    if (window.ChoresScreensaver && window.ChoresScreensaver.isActive && window.ChoresScreensaver.isActive()) return;
                                     window.location.reload();
                                 }, 30 * 60 * 1000); // 30 minutes in milliseconds
                                 </script>
@@ -471,7 +502,8 @@ window.addEventListener('DOMContentLoaded', function() {
 
 {% include 'fragments/side_nav.html' %}
 <script src="{{ url_for('static', filename='js/side_nav.js') }}"></script>
-<script src="{{ url_for('static', filename='js/screensaver.js') }}?v=20260919a"></script>
+<script src="{{ url_for('static', filename='js/section_views.js') }}?v=20261130a"></script>
+<script src="{{ url_for('static', filename='js/screensaver.js') }}?v=20261130a"></script>
 <!-- Toast container for notifications -->
 <div id="toast-container" style="position:fixed;top:24px;right:24px;z-index:99999;display:flex;flex-direction:column;gap:12px;"></div>
 <!-- Now moved below the main heading -->
@@ -979,7 +1011,7 @@ window.addEventListener('DOMContentLoaded', function() {
 </div>
 
     <!-- Dashboard Section (landing overview — not collapsible, always the first thing shown) -->
-    <section class="rewards-section dashboard-section" id="dashboard-section">
+    <section class="rewards-section dashboard-section" id="dashboard-section" data-app-view="dashboard-section">
         <h2 class="section-title dashboard-section-title">
             <i class="fas fa-gauge-high" style="color:#38bdf8;"></i> <span>Today at a Glance</span>
             <span class="dash-layout-actions">
@@ -1443,13 +1475,10 @@ window.addEventListener('DOMContentLoaded', function() {
         .dash-photo-slideshow img,
         .dash-photo-slideshow video {
             position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
-            opacity: 0; transition: opacity 1s ease;
-            will-change: opacity;
+            opacity: 1;
             background: #000;
             z-index: 0;
         }
-        .dash-photo-slideshow img.dash-photo-active,
-        .dash-photo-slideshow video.dash-photo-active { opacity: 1; }
         .dash-photo-nav {
             position: absolute;
             top: 50%;
@@ -1711,12 +1740,7 @@ window.addEventListener('DOMContentLoaded', function() {
             let photos = [];
             let currentIdx = 0;
             let rotateTimer = null;
-            let img1 = null;
-            let img2 = null;
-            let activeImg = null;
-            let nextImg = null;
-            let navBusy = false;
-            let pendingNav = null;
+            let currentEl = null;
 
             function isVideoUrl(url) {
                 return VIDEO_EXT_RE.test(String(url || '').split('?')[0].split('#')[0]);
@@ -1726,6 +1750,26 @@ window.addEventListener('DOMContentLoaded', function() {
                 return a.length === b.length && a.every((url, i) => url === b[i]);
             }
 
+            function screensaverOn() {
+                return document.body.classList.contains('cr-screensaver-active');
+            }
+
+            function dashboardOn() {
+                const boot = document.documentElement.getAttribute('data-boot-view');
+                if (boot && boot !== 'dashboard-section' && !document.body.classList.contains('cr-section-views')) {
+                    return false;
+                }
+                const section = document.getElementById('dashboard-section');
+                if (document.body.classList.contains('cr-section-views')) {
+                    return !!(section && section.isConnected);
+                }
+                return true;
+            }
+
+            function playbackAllowed() {
+                return dashboardOn() && !screensaverOn() && !document.hidden;
+            }
+
             function stopRotate() {
                 if (rotateTimer) {
                     clearInterval(rotateTimer);
@@ -1733,10 +1777,18 @@ window.addEventListener('DOMContentLoaded', function() {
                 }
             }
 
-            function pauseMedia(el) {
-                if (el && el.tagName === 'VIDEO') {
+            function releaseEl(el) {
+                if (!el) return;
+                if (el.tagName === 'VIDEO') {
                     try { el.pause(); } catch (e) {}
+                    const src = el.getAttribute('src') || '';
+                    el.removeAttribute('src');
+                    try { el.load(); } catch (e) {}
+                    if (src.indexOf('blob:') === 0) {
+                        try { URL.revokeObjectURL(src); } catch (e) {}
+                    }
                 }
+                el.remove();
             }
 
             function playMedia(el) {
@@ -1758,27 +1810,14 @@ window.addEventListener('DOMContentLoaded', function() {
                     el.setAttribute('webkit-playsinline', '');
                     el.setAttribute('muted', '');
                     el.preload = 'auto';
+                    el.disablePictureInPicture = true;
                 } else {
                     el = document.createElement('img');
                     el.alt = '';
+                    el.decoding = 'async';
                 }
                 el.src = url;
                 return el;
-            }
-
-            function whenReady(el) {
-                return new Promise(resolve => {
-                    if (!el) { resolve(); return; }
-                    if (el.tagName === 'VIDEO') {
-                        if (el.readyState >= 2) { resolve(); return; }
-                        el.addEventListener('loadeddata', () => resolve(), { once: true });
-                        el.addEventListener('error', () => resolve(), { once: true });
-                        return;
-                    }
-                    if (el.complete && el.naturalWidth) { resolve(); return; }
-                    el.addEventListener('load', () => resolve(), { once: true });
-                    el.addEventListener('error', () => resolve(), { once: true });
-                });
             }
 
             function setNavVisible(visible) {
@@ -1791,11 +1830,9 @@ window.addEventListener('DOMContentLoaded', function() {
             function showEmpty() {
                 stopRotate();
                 setNavVisible(false);
-                wrap.querySelectorAll('img, video').forEach(el => {
-                    pauseMedia(el);
-                    el.remove();
-                });
-                img1 = img2 = activeImg = nextImg = null;
+                releaseEl(currentEl);
+                currentEl = null;
+                wrap.querySelectorAll('img, video').forEach(releaseEl);
                 if (document.getElementById('dash-photo-empty')) return;
                 const emptyMsg = document.createElement('p');
                 emptyMsg.className = 'dash-empty-hint';
@@ -1804,86 +1841,58 @@ window.addEventListener('DOMContentLoaded', function() {
                 wrap.appendChild(emptyMsg);
             }
 
-            function ensureImages() {
+            function renderCurrent() {
                 const emptyMsg = document.getElementById('dash-photo-empty');
                 if (emptyMsg) emptyMsg.remove();
-                if (img1 && img2) return;
-                img1 = createSlide(photos[0] || '');
-                img2 = createSlide(photos[1] || photos[0] || '');
-                img1.className = 'dash-photo-active';
-                wrap.appendChild(img1);
-                wrap.appendChild(img2);
+                releaseEl(currentEl);
+                currentEl = null;
+                if (!photos.length) {
+                    showEmpty();
+                    return;
+                }
+                if (!playbackAllowed()) {
+                    setNavVisible(photos.length > 1);
+                    stopRotate();
+                    return;
+                }
+                currentEl = createSlide(photos[currentIdx] || photos[0]);
+                currentEl.className = 'dash-photo-active';
+                wrap.appendChild(currentEl);
                 if (prevBtn) wrap.appendChild(prevBtn);
                 if (nextBtn) wrap.appendChild(nextBtn);
-                activeImg = img1;
-                nextImg = img2;
-                playMedia(activeImg);
-            }
-
-            function replaceSlot(oldEl, url, className) {
-                const next = createSlide(url);
-                next.className = className || '';
-                if (oldEl && oldEl.parentNode) oldEl.parentNode.replaceChild(next, oldEl);
-                else wrap.appendChild(next);
-                return next;
+                playMedia(currentEl);
+                setNavVisible(photos.length > 1);
+                startRotate();
             }
 
             function goTo(idx, restart) {
-                if (!photos.length || !nextImg) return;
+                if (!photos.length) return;
                 const n = photos.length;
                 const next = ((idx % n) + n) % n;
-                if (navBusy) {
-                    pendingNav = { idx: next, restart: !!restart };
+                if (next === currentIdx && currentEl && currentEl.isConnected && currentEl.getAttribute('src')) {
+                    if (restart) startRotate();
                     return;
                 }
-                if (next === currentIdx) return;
                 currentIdx = next;
-                const target = photos[currentIdx];
-                nextImg = replaceSlot(nextImg, target, '');
-                const incoming = nextImg;
-                navBusy = true;
-                whenReady(incoming).then(() => {
-                    if (nextImg !== incoming) { navBusy = false; return; }
-                    incoming.classList.add('dash-photo-active');
-                    if (activeImg) {
-                        activeImg.classList.remove('dash-photo-active');
-                        pauseMedia(activeImg);
-                    }
-                    playMedia(incoming);
-                    nextImg = activeImg;
-                    activeImg = incoming;
-                    navBusy = false;
-                    if (pendingNav) {
-                        const queued = pendingNav;
-                        pendingNav = null;
-                        goTo(queued.idx, queued.restart);
-                    }
-                });
+                renderCurrent();
                 if (restart) startRotate();
             }
 
             function startRotate() {
                 stopRotate();
-                if (photos.length < 2 || !nextImg) return;
+                if (!playbackAllowed() || photos.length < 2) return;
                 rotateTimer = setInterval(() => goTo(currentIdx + 1, false), 6000);
             }
 
             function applyPhotos(nextPhotos) {
-                if (photosEqual(photos, nextPhotos)) return;
+                if (photosEqual(photos, nextPhotos) && (currentEl || !playbackAllowed())) return;
                 photos = nextPhotos.slice();
                 currentIdx = 0;
                 if (!photos.length) {
                     showEmpty();
                     return;
                 }
-                wrap.querySelectorAll('img, video').forEach(el => {
-                    pauseMedia(el);
-                    el.remove();
-                });
-                img1 = img2 = activeImg = nextImg = null;
-                ensureImages();
-                setNavVisible(photos.length > 1);
-                startRotate();
+                renderCurrent();
             }
 
             function onNavClick(step, e) {
@@ -1895,18 +1904,37 @@ window.addEventListener('DOMContentLoaded', function() {
             if (nextBtn) nextBtn.addEventListener('click', (e) => onNavClick(1, e));
 
             function refreshPhotos() {
+                if (!playbackAllowed()) return;
                 fetch('/api/screensaver/config', { cache: 'no-store' })
                     .then(r => r.json())
                     .then(cfg => applyPhotos((cfg && cfg.photos) || []))
                     .catch(() => {});
             }
 
+            function syncPlayback() {
+                if (!playbackAllowed()) {
+                    stopRotate();
+                    if (currentEl && currentEl.tagName === 'VIDEO') releaseEl(currentEl);
+                    if (currentEl && !currentEl.isConnected) currentEl = null;
+                    return;
+                }
+                if (!currentEl || !currentEl.isConnected || !currentEl.getAttribute('src')) {
+                    if (photos.length) renderCurrent();
+                    else refreshPhotos();
+                } else {
+                    startRotate();
+                }
+            }
+
             refreshPhotos();
             setInterval(refreshPhotos, PHOTO_REFRESH_MS);
             document.addEventListener('visibilitychange', () => {
-                if (!document.hidden) refreshPhotos();
+                if (!document.hidden) syncPlayback();
+                else stopRotate();
             });
             window.addEventListener('focus', refreshPhotos);
+            document.addEventListener('cr:viewchange', syncPlayback);
+            document.addEventListener('cr:screensaver-change', syncPlayback);
         })();
         // Sticky notes — quick post-it style notes on the dashboard.
         (() => {
@@ -2070,7 +2098,7 @@ window.addEventListener('DOMContentLoaded', function() {
     <script src="{{ url_for('static', filename='js/dashboard_layout.js') }}?v=20260926c"></script>
 
     <!-- Notes Kanban Section -->
-    <section class="notes-kanban-section collapsible-section collapsed" id="notes-kanban-section">
+    <section class="notes-kanban-section collapsible-section collapsed" id="notes-kanban-section" data-app-view="notes-kanban-section">
         <h2 class="section-title section-toggle">
             <i class="fas fa-sticky-note" style="color:#fbbf24;"></i> <span>Notes</span>
             <i class="fas fa-chevron-down section-chevron"></i>
@@ -2699,7 +2727,7 @@ window.addEventListener('DOMContentLoaded', function() {
     </script>
 
     <!-- Enhanced Rewards Section -->
-    <section class="rewards-section collapsible-section" id="rewards-section">
+    <section class="rewards-section collapsible-section" id="rewards-section" data-app-view="rewards-section">
         <h2 class="section-title section-toggle">
 <i class="fas fa-trophy" style="color: #a78bfa;"></i> <span>Available Rewards</span>
             <i class="fas fa-chevron-down section-chevron"></i>
@@ -2970,7 +2998,7 @@ window.addEventListener('DOMContentLoaded', function() {
         </div>
     </section>
 
-<section class="add-rewards-modern collapsible-section collapsed admin-only" id="create-reward-section">
+<section class="add-rewards-modern collapsible-section collapsed admin-only" id="create-reward-section" data-app-view="create-reward-section">
     <h2 class="section-title section-toggle">
         <i class="fas fa-trophy" style="color: #a78bfa;"></i> Create New Reward
         <i class="fas fa-chevron-down section-chevron"></i>
@@ -3290,7 +3318,7 @@ window.addEventListener('DOMContentLoaded', function() {
 </section>
 
     {% if google_calendar_feature_enabled and google_calendar_enabled %}
-    <section class="rewards-section collapsible-section" style="margin-top:1rem;" id="events-section">
+    <section class="rewards-section collapsible-section" style="margin-top:1rem;" id="events-section" data-app-view="events-section">
         <h2 class="section-title section-toggle">
             <i class="fas fa-calendar-alt" style="color:#60a5fa;"></i> <span>Upcoming Family Events</span>
             <div class="gcal-view-switch" onclick="event.stopPropagation();" title="Switch calendar view">
@@ -3445,7 +3473,11 @@ window.addEventListener('DOMContentLoaded', function() {
             };
 
             updateNowLine();
-            setInterval(updateNowLine, 60000);
+            setInterval(() => {
+                if (document.body.classList.contains('cr-screensaver-active')) return;
+                if (todayCol && !todayCol.isConnected) return;
+                updateNowLine();
+            }, 60000);
             applyGcalView(localStorage.getItem('gcalViewMode') || 'grid');
         })();
         </script>
@@ -3974,7 +4006,7 @@ function deleteReward(rewardId) {
     {% endif %}
 {% endfor %}
 
-<section class="meal-planner-section collapsible-section{% if not meal_planner_ns.has_content %} collapsed{% endif %}" id="meal-planner-section">
+<section class="meal-planner-section collapsible-section{% if not meal_planner_ns.has_content %} collapsed{% endif %}" id="meal-planner-section" data-app-view="meal-planner-section">
     <h2 class="section-title section-toggle meal-planner-title">
         <i class="fas fa-utensils"></i> <span>Weekly Meal Planner</span>
         <i class="fas fa-chevron-down section-chevron"></i>
@@ -4790,7 +4822,7 @@ function deleteReward(rewardId) {
 })();
 </script>
 
-<section class="meal-planner-section shopping-list-section collapsible-section collapsed" id="shopping-list-section">
+<section class="meal-planner-section shopping-list-section collapsible-section collapsed" id="shopping-list-section" data-app-view="shopping-list-section">
     <h2 class="section-title section-toggle meal-planner-title">
         <i class="fas fa-cart-shopping"></i> <span>Shopping List</span>
         <i class="fas fa-chevron-down section-chevron"></i>
@@ -4829,7 +4861,7 @@ function deleteReward(rewardId) {
 
 </section>
 
-<section class="meal-planner-section collapsible-section collapsed" id="meal-library-section">
+<section class="meal-planner-section collapsible-section collapsed" id="meal-library-section" data-app-view="meal-library-section">
     <h2 class="section-title section-toggle meal-planner-title">
         <i class="fas fa-book-open"></i> <span>Meal Library</span>
         <i class="fas fa-chevron-down section-chevron"></i>
@@ -6369,7 +6401,7 @@ function deleteReward(rewardId) {
 </script>
 
 
-    <section>
+    <section data-app-view="kanban">
         <h2 style="text-align:center; color:var(--cr-text-primary); margin-bottom: 10px; margin-top: 0; font-size:2em; letter-spacing:1px; display:flex; align-items:center; justify-content:center; gap:12px;">
             <i class="fas fa-house-chimney" style="color: var(--cr-text-primary); font-size:1.2em;"></i>
             Family Members Chores
@@ -6918,7 +6950,7 @@ function updateStreakDisplay(column, streakCount) {
         });
     });
     </script>
-<section class="chores collapsible-section collapsed admin-only" id="add-chores-section">
+<section class="chores collapsible-section collapsed admin-only" id="add-chores-section" data-app-view="add-chores-section">
     <h2 class="section-title section-toggle">
         <i class="fas fa-tasks" style="color: rgb(225, 0, 255);"></i> Add Chores
         <i class="fas fa-chevron-down section-chevron"></i>
@@ -7378,7 +7410,7 @@ function updateStreakDisplay(column, streakCount) {
     });
     </script>
 </section>
-<section class="completed-rewards collapsible-section collapsed" id="redeemed-section">
+<section class="completed-rewards collapsible-section collapsed" id="redeemed-section" data-app-view="redeemed-section">
     <h2 class="section-title section-toggle">
         <i class="fas fa-trophy" style="color: #a78bfa;"></i> Redeemed Rewards
         <i class="fas fa-chevron-down section-chevron"></i>
@@ -7479,7 +7511,7 @@ function updateStreakDisplay(column, streakCount) {
 </section>
 
 <!-- ── Organise Section ──────────────────────────────────────────────────── -->
-<section class="organise-section collapsible-section collapsed admin-only" id="organise-section">
+<section class="organise-section collapsible-section collapsed admin-only" id="organise-section" data-app-view="organise-section">
     <h2 class="section-title section-toggle">
         <i class="fas fa-folder-open" style="color:#38bdf8;"></i> Organise
         <i class="fas fa-chevron-down section-chevron"></i>
@@ -9668,10 +9700,23 @@ function doRedeemReward(rewardId) {
         setTimeout(finish, 1200);
     }
 
-    // Section scroll buttons (now real links so they also work from other pages)
+    // Section buttons. On the home page they switch the visible section.
+    // From another page the href still opens index.html#that-section.
     document.querySelectorAll('#side-nav .side-nav-btn[data-target]').forEach(btn => {
         btn.addEventListener('click', (e) => {
-            const section = document.getElementById(btn.dataset.target);
+            const id = btn.dataset.target;
+            if (window.ChoresViews) {
+                // Stay on this page even when that section is not installed
+                // (for example Family Events with Google Calendar turned off).
+                e.preventDefault();
+                const go = () => {
+                    if (window.ChoresViews.show(id)) btn.focus({ preventScroll: true });
+                };
+                if (window.ChoresViews.ready()) go();
+                else setTimeout(go, 0);
+                return;
+            }
+            const section = document.getElementById(id);
             if (!section) return;
             e.preventDefault();
             btn.focus({ preventScroll: true });
@@ -9681,7 +9726,7 @@ function doRedeemReward(rewardId) {
         });
     });
 
-    if (location.hash) {
+    if (!window.ChoresViews && location.hash) {
         const hashed = document.getElementById(decodeURIComponent(location.hash.slice(1)));
         if (hashed) scrollToSection(hashed, 'auto');
     }
@@ -9701,19 +9746,21 @@ function doRedeemReward(rewardId) {
         new MutationObserver(syncLock).observe(mainLockBtn, { attributes: true, attributeFilter: ['class'] });
     }
 
-    // Scroll highlight
-    const navSections = [...document.querySelectorAll('#side-nav .side-nav-btn[data-target]')]
-        .map(b => ({ btn: b, section: document.getElementById(b.dataset.target) }))
-        .filter(x => x.section);
-    window.addEventListener('scroll', () => {
-        const mid = window.scrollY + window.innerHeight / 3;
-        let active = null;
-        navSections.forEach(({ btn, section }) => {
-            if (section.getBoundingClientRect().top + window.scrollY <= mid) active = btn;
-        });
-        document.querySelectorAll('#side-nav .side-nav-btn[data-target]').forEach(b => b.classList.remove('side-nav-active'));
-        if (active) active.classList.add('side-nav-active');
-    }, { passive: true });
+    // Scroll highlight only applies when every section is on one long page.
+    if (!window.ChoresViews) {
+        const navSections = [...document.querySelectorAll('#side-nav .side-nav-btn[data-target]')]
+            .map(b => ({ btn: b, section: document.getElementById(b.dataset.target) }))
+            .filter(x => x.section);
+        window.addEventListener('scroll', () => {
+            const mid = window.scrollY + window.innerHeight / 3;
+            let active = null;
+            navSections.forEach(({ btn, section }) => {
+                if (section.getBoundingClientRect().top + window.scrollY <= mid) active = btn;
+            });
+            document.querySelectorAll('#side-nav .side-nav-btn[data-target]').forEach(b => b.classList.remove('side-nav-active'));
+            if (active) active.classList.add('side-nav-active');
+        }, { passive: true });
+    }
 })();
 </script>
 
@@ -9871,7 +9918,10 @@ function doRedeemReward(rewardId) {
             const { latitude, longitude } = geoData.results[0];
             await fetchWeather(latitude, longitude, tz);
             // Auto-refresh every 30 minutes
-            setInterval(() => fetchWeather(latitude, longitude, tz), 30 * 60 * 1000);
+            setInterval(() => {
+                if (document.body.classList.contains('cr-screensaver-active')) return;
+                fetchWeather(latitude, longitude, tz);
+            }, 30 * 60 * 1000);
         } catch (e) {
             descEl.textContent = 'Unavailable';
         }
@@ -10111,7 +10161,10 @@ window.addEventListener('scroll', function () {
 }, true);
 
 loadHeaderNotifications();
-setInterval(loadHeaderNotifications, 60 * 1000);
+setInterval(() => {
+    if (document.body.classList.contains('cr-screensaver-active')) return;
+    loadHeaderNotifications();
+}, 60 * 1000);
 new MutationObserver(function () { loadHeaderNotifications(); })
     .observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
 </script>
