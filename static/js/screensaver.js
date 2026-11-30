@@ -3,6 +3,10 @@
  * Self-contained: injects its own stylesheet + DOM, reads config from the
  * backend, and can be dropped into any page via a single <script> tag.
  *
+ * One media element is on screen at a time. The previous video is paused,
+ * unloaded (removeAttribute src + load()) and removed before the next starts,
+ * so a weak tablet is not decoding two clips plus a crossfade.
+ *
  * Gestures while showing:
  *   swipe left  → next photo/video
  *   swipe right → previous photo/video
@@ -11,45 +15,78 @@
 (function () {
     'use strict';
 
-    if (window.ChoresScreensaver) return; // already initialised on this page
+    if (window.ChoresScreensaver) return;
 
     const CONFIG_URL = '/api/screensaver/config';
     const CHORE_SUMMARY_URL = '/api/screensaver/chore_summary';
-    const CONFIG_REFRESH_MS = 5 * 60 * 1000; // pick up settings/photo changes without a page reload
-    const MOUSE_MOVE_THRESHOLD = 8; // px — ignore tiny jitter so it doesn't re-trigger instantly
+    const CONFIG_REFRESH_MS = 5 * 60 * 1000;
+    const MOUSE_MOVE_THRESHOLD = 8;
     const SWIPE_MIN_PX = 50;
     const TAP_MAX_PX = 14;
     const ACTIVITY_EVENTS = ['mousedown', 'touchstart', 'wheel', 'scroll'];
+    const CHORE_SUMMARY_REFRESH_MS = 2 * 60 * 1000;
+    const SHOW_INPUT_GRACE_MS = 450;
+    const VIDEO_EXT_RE = /\.(mp4|webm|mov|m4v|ogv)$/i;
 
     let config = null;
     let overlayEl = null;
-    let layerEls = [];
-    let activeLayerIdx = 0;
+    let stageEl = null;
     let order = [];
     let currentOrderIdx = -1;
     let slideTimer = null;
     let clockTimer = null;
     let idleTimer = null;
+    let configTimer = null;
+    let choreSummaryTimer = null;
     let showing = false;
+    let videoPlaying = false;
+    let configStale = false;
+    let summaryStale = false;
     let lastMouseX = null;
     let lastMouseY = null;
     let forcedPreview = false;
-    let choreSummaryTimer = null;
     let slideGen = 0;
     let gesture = null;
     let ignoreInputUntil = 0;
-    const CHORE_SUMMARY_REFRESH_MS = 2 * 60 * 1000; // keep per-person/calendar overlay reasonably fresh
-    const SHOW_INPUT_GRACE_MS = 450; // ignore the click/tap that launched the overlay
-    const VIDEO_EXT_RE = /\.(mp4|webm|mov|m4v|ogv)$/i;
     let skipFails = 0;
+    let preloadToken = 0;
 
     function injectStylesheet() {
         if (document.getElementById('cr-screensaver-css')) return;
         const link = document.createElement('link');
         link.id = 'cr-screensaver-css';
         link.rel = 'stylesheet';
-        link.href = '/static/css/screensaver.css';
+        link.href = '/static/css/screensaver.css?v=20261130a';
         document.head.appendChild(link);
+    }
+
+    function lowPowerDevice() {
+        const mem = navigator.deviceMemory;
+        if (typeof mem === 'number' && mem > 0 && mem <= 3) return true;
+        const cores = navigator.hardwareConcurrency;
+        if (typeof cores === 'number' && cores > 0 && cores <= 2) return true;
+        return false;
+    }
+
+    function liteMode() {
+        return !!(config && config.lite);
+    }
+
+    function simpleMotion() {
+        return liteMode() || lowPowerDevice();
+    }
+
+    function motionName() {
+        if (liteMode()) return 'none';
+        const chosen = (config && config.transition) || 'kenburns';
+        if (simpleMotion()) return chosen === 'none' ? 'none' : 'fade';
+        return chosen;
+    }
+
+    function applyOverlayMode() {
+        if (!overlayEl) return;
+        overlayEl.classList.toggle('cr-ss-lite', liteMode());
+        overlayEl.classList.toggle('cr-ss-simple', simpleMotion());
     }
 
     function buildOverlay() {
@@ -58,8 +95,7 @@
         overlayEl.id = 'cr-screensaver-overlay';
         overlayEl.innerHTML = `
             <div class="cr-ss-fallback" id="cr-ss-fallback"></div>
-            <div class="cr-ss-layer" id="cr-ss-layer-0"></div>
-            <div class="cr-ss-layer" id="cr-ss-layer-1"></div>
+            <div class="cr-ss-stage" id="cr-ss-stage"></div>
             <div class="cr-ss-vignette"></div>
             <div class="cr-ss-overlay-info">
                 <div class="cr-ss-clock" id="cr-ss-clock"></div>
@@ -72,7 +108,7 @@
             <div class="cr-ss-hint">Swipe for next · Tap to exit</div>
         `;
         document.body.appendChild(overlayEl);
-        layerEls = [document.getElementById('cr-ss-layer-0'), document.getElementById('cr-ss-layer-1')];
+        stageEl = document.getElementById('cr-ss-stage');
         bindOverlayGestures(overlayEl);
         return overlayEl;
     }
@@ -91,14 +127,13 @@
     function onOverlayPointerDown(e) {
         if (!showing) return;
         if (Date.now() < ignoreInputUntil) return;
-        // Pinch / second finger: any extra pointer dismisses
         if (gesture && e.pointerId !== gesture.id) {
             hideScreensaver();
             resetIdleTimer();
             return;
         }
         gesture = { x: e.clientX, y: e.clientY, id: e.pointerId, type: null };
-        try { overlayEl.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
+        try { overlayEl.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
         e.preventDefault();
     }
 
@@ -158,7 +193,7 @@
     function shouldHoldForTimer() {
         const vt = window.ChoresVisualTimer;
         if (vt && typeof vt.shouldHoldScreensaver === 'function') {
-            try { return !!vt.shouldHoldScreensaver(); } catch (_) { /* ignore */ }
+            try { return !!vt.shouldHoldScreensaver(); } catch (err) { /* ignore */ }
         }
         if (!document.getElementById('dashboard-timer-panel') && !document.getElementById('visual-timer')) {
             return false;
@@ -172,7 +207,7 @@
         try {
             const saved = JSON.parse(localStorage.getItem('visualTimerState') || '{}');
             return !!(saved && saved.running);
-        } catch (_) {
+        } catch (err) {
             return false;
         }
     }
@@ -192,7 +227,6 @@
     function onActivity(e) {
         if (showing && Date.now() < ignoreInputUntil) return;
         if (showing) {
-            // Overlay pointer handlers own tap / swipe; don't dismiss on the press itself
             if (gesture) return;
             if (overlayEl && overlayEl.contains(e.target) &&
                 (e.type === 'mousedown' || e.type === 'touchstart')) {
@@ -291,6 +325,10 @@
             panel.style.display = 'none';
             return;
         }
+        if (videoPlaying) {
+            summaryStale = true;
+            return;
+        }
         fetch(CHORE_SUMMARY_URL, { credentials: 'same-origin' })
             .then(res => res.ok ? res.json() : null)
             .then(data => {
@@ -302,27 +340,91 @@
             .catch(() => {});
     }
 
+    function armClock() {
+        clearTimeout(clockTimer);
+        clockTimer = null;
+        if (!showing) return;
+        updateClock();
+        // The clock has no seconds. One wake-up per minute is enough, and a
+        // playing video gets no timer at all.
+        if (videoPlaying) return;
+        const delay = Math.max(1000, 60000 - (Date.now() % 60000) + 250);
+        clockTimer = setTimeout(armClock, delay);
+    }
+
+    function armSummary() {
+        clearTimeout(choreSummaryTimer);
+        choreSummaryTimer = null;
+        if (!showing || !config || !config.overlay_chores || videoPlaying) return;
+        choreSummaryTimer = setTimeout(() => {
+            updateChoreSummary();
+            armSummary();
+        }, CHORE_SUMMARY_REFRESH_MS);
+    }
+
     function mediaKind(url) {
         const path = String(url || '').split('?')[0].split('#')[0];
         return VIDEO_EXT_RE.test(path) ? 'video' : 'image';
     }
 
-    function pauseLayerVideos(layer) {
-        if (!layer) return;
-        layer.querySelectorAll('video').forEach(v => {
-            try { v.pause(); } catch (_) { /* ignore */ }
+    function releaseElement(el) {
+        if (!el) return;
+        if (el.tagName === 'VIDEO') {
+            try { el.pause(); } catch (err) { /* ignore */ }
+            const src = el.getAttribute('src') || '';
+            el.removeAttribute('src');
+            try { el.load(); } catch (err) { /* ignore */ }
+            if (src.indexOf('blob:') === 0) {
+                try { URL.revokeObjectURL(src); } catch (err) { /* ignore */ }
+            }
+        }
+        if (el.parentNode) el.parentNode.removeChild(el);
+    }
+
+    function clearStage() {
+        if (!stageEl) return;
+        stageEl.className = 'cr-ss-stage';
+        Array.from(stageEl.children).forEach(releaseElement);
+        videoPlaying = false;
+    }
+
+    function releasePageMedia() {
+        document.querySelectorAll('#site-content video').forEach(video => {
+            try { video.pause(); } catch (err) { /* ignore */ }
+            const src = video.getAttribute('src') || '';
+            video.removeAttribute('src');
+            try { video.load(); } catch (err) { /* ignore */ }
+            if (src.indexOf('blob:') === 0) {
+                try { URL.revokeObjectURL(src); } catch (err) { /* ignore */ }
+            }
         });
     }
 
-    function clearLayerMedia(layer) {
-        if (!layer) return;
-        layer.style.backgroundImage = 'none';
-        layer.querySelectorAll('video').forEach(v => {
-            try { v.pause(); } catch (_) { /* ignore */ }
-            v.removeAttribute('src');
-            try { v.load(); } catch (_) { /* ignore */ }
-            v.remove();
-        });
+    function setScreensaverActive(active) {
+        document.body.classList.toggle('cr-screensaver-active', active);
+        document.dispatchEvent(new CustomEvent('cr:screensaver-change', { detail: { active: active } }));
+    }
+
+    function peekUrl(step) {
+        const photos = (config && config.photos) || [];
+        if (!order.length || !photos.length) return '';
+        let idx = currentOrderIdx;
+        if (idx < 0) idx = 0;
+        else idx = (idx + step + order.length) % order.length;
+        return photos[order[idx]] || '';
+    }
+
+    function preloadAhead(step) {
+        if (liteMode() || lowPowerDevice() || videoPlaying) return;
+        const url = peekUrl(step);
+        if (!url || mediaKind(url) === 'video') return;
+        const token = ++preloadToken;
+        const img = new Image();
+        img.decoding = 'async';
+        img.onload = img.onerror = () => {
+            if (token !== preloadToken) return;
+        };
+        img.src = url;
     }
 
     function armSlideAdvance(kind, videoEl) {
@@ -348,6 +450,17 @@
                 if (finished || gen !== slideGen || !showing) return;
                 finished = true;
                 clearTimeout(slideTimer);
+                videoPlaying = false;
+                armClock();
+                if (summaryStale) {
+                    summaryStale = false;
+                    updateChoreSummary();
+                }
+                armSummary();
+                if (configStale) {
+                    configStale = false;
+                    pullConfig();
+                }
                 const wait = Math.max(0, duration - (Date.now() - started));
                 slideTimer = setTimeout(advance, wait);
             };
@@ -362,20 +475,22 @@
         slideTimer = setTimeout(advance, duration);
     }
 
+    function showFallback() {
+        const fallback = document.getElementById('cr-ss-fallback');
+        if (fallback) fallback.style.display = '';
+        clearStage();
+        videoPlaying = false;
+    }
+
     function showSlide(step) {
         const photos = (config && config.photos) || [];
         const fallback = document.getElementById('cr-ss-fallback');
         clearTimeout(slideTimer);
         slideTimer = null;
         if (!photos.length) {
-            if (fallback) fallback.style.display = '';
-            layerEls.forEach(l => {
-                l.classList.remove('cr-ss-active');
-                clearLayerMedia(l);
-            });
+            showFallback();
             return;
         }
-        if (fallback) fallback.style.display = 'none';
         if (!order.length) buildOrder();
         const n = order.length;
         if (!n) return;
@@ -393,16 +508,30 @@
             currentOrderIdx = next;
         }
 
-        const photoIdx = order[currentOrderIdx];
-        const url = photos[photoIdx];
+        const url = photos[order[currentOrderIdx]];
         if (!url) return;
 
-        const nextLayerIdx = 1 - activeLayerIdx;
-        const incoming = layerEls[nextLayerIdx];
-        const outgoing = layerEls[activeLayerIdx];
-        const transition = (config && config.transition) || 'kenburns';
         const kind = mediaKind(url);
+        if (liteMode() && kind === 'video') {
+            skipFails += 1;
+            if (skipFails >= photos.length) {
+                showFallback();
+                return;
+            }
+            showSlide(step < 0 ? -1 : 1);
+            return;
+        }
+
         const gen = ++slideGen;
+        const motion = motionName();
+
+        // Drop a playing video before the next file starts decoding. Two
+        // decoders plus a full-screen fade is what makes the clip stutter
+        // after a few seconds on a weak tablet.
+        if (kind === 'video' || videoPlaying) {
+            clearStage();
+            armClock();
+        }
 
         const skipBroken = () => {
             if (gen !== slideGen) return;
@@ -411,63 +540,72 @@
             showSlide(step < 0 ? -1 : 1);
         };
 
-        const activateIncoming = (videoEl) => {
-            if (gen !== slideGen) return;
+        const reveal = (el, revealedKind) => {
+            if (gen !== slideGen || !stageEl) return;
             skipFails = 0;
-            incoming.className = 'cr-ss-layer';
-            incoming.style.transition = '';
-            incoming.style.animationDuration = '';
-            if (kind === 'image' && transition === 'kenburns') {
-                incoming.classList.add('cr-ss-kenburns');
-                incoming.style.animationDuration = `${Math.max(config.slide_duration + 1, 4)}s`;
-            } else if (transition === 'slide') {
-                incoming.classList.add(step < 0 ? 'cr-ss-slide-prev' : 'cr-ss-slide');
-            } else if (transition === 'none') {
-                incoming.style.transition = 'none';
+            if (fallback) fallback.style.display = 'none';
+            clearStage();
+            stageEl.appendChild(el);
+            stageEl.className = 'cr-ss-stage';
+            if (revealedKind === 'image' && motion === 'kenburns') {
+                stageEl.classList.add('is-kenburns');
+                el.style.animationDuration = `${Math.max((config.slide_duration || 8) + 1, 4)}s`;
+            } else if (revealedKind === 'image' && motion === 'slide') {
+                stageEl.classList.add('is-slide');
+            } else if (revealedKind === 'image' && motion === 'fade') {
+                stageEl.classList.add('is-fade');
+            } else if (revealedKind === 'image' && motion === 'crossfade') {
+                stageEl.classList.add('is-fade');
             }
-            void incoming.offsetWidth;
-            incoming.classList.add('cr-ss-active');
-            if (outgoing) {
-                outgoing.classList.remove('cr-ss-active', 'cr-ss-kenburns', 'cr-ss-slide', 'cr-ss-slide-prev');
-                pauseLayerVideos(outgoing);
-                setTimeout(() => {
-                    if (outgoing !== layerEls[activeLayerIdx]) clearLayerMedia(outgoing);
-                }, 1400);
+            videoPlaying = revealedKind === 'video';
+            if (videoPlaying) {
+                clearTimeout(clockTimer);
+                clockTimer = null;
+                clearTimeout(choreSummaryTimer);
+                choreSummaryTimer = null;
+                try { el.play().catch(() => {}); } catch (err) { /* ignore */ }
+            } else {
+                armClock();
+                armSummary();
+                preloadAhead(step < 0 ? -1 : 1);
             }
-            activeLayerIdx = nextLayerIdx;
-            armSlideAdvance(kind, videoEl);
+            armSlideAdvance(revealedKind, revealedKind === 'video' ? el : null);
         };
-
-        clearLayerMedia(incoming);
 
         if (kind === 'video') {
             const video = document.createElement('video');
             video.className = 'cr-ss-video';
             video.muted = true;
+            video.defaultMuted = true;
             video.autoplay = true;
             video.playsInline = true;
             video.setAttribute('playsinline', '');
             video.setAttribute('webkit-playsinline', '');
             video.setAttribute('muted', '');
             video.preload = 'auto';
+            video.disablePictureInPicture = true;
+            video.controls = false;
             video.src = url;
-            incoming.appendChild(video);
             const onReady = () => {
-                if (gen !== slideGen) return;
-                activateIncoming(video);
-                video.play().catch(() => {});
+                if (gen !== slideGen) {
+                    releaseElement(video);
+                    return;
+                }
+                reveal(video, 'video');
             };
             video.addEventListener('loadeddata', onReady, { once: true });
-            video.addEventListener('error', skipBroken, { once: true });
+            video.addEventListener('error', () => {
+                releaseElement(video);
+                skipBroken();
+            }, { once: true });
             return;
         }
 
         const img = new Image();
-        img.onload = () => {
-            if (gen !== slideGen) return;
-            incoming.style.backgroundImage = `url("${url}")`;
-            activateIncoming(null);
-        };
+        img.className = 'cr-ss-photo';
+        img.alt = '';
+        img.decoding = 'async';
+        img.onload = () => reveal(img, 'image');
         img.onerror = skipBroken;
         img.src = url;
     }
@@ -481,6 +619,8 @@
     function stopSlideshow() {
         clearTimeout(slideTimer);
         slideTimer = null;
+        slideGen += 1;
+        clearStage();
     }
 
     function showScreensaver() {
@@ -488,60 +628,68 @@
         if (!forcedPreview && (!config || !config.enabled)) return;
         if (!forcedPreview && shouldHoldForTimer()) return;
         buildOverlay();
+        applyOverlayMode();
         showing = true;
         gesture = null;
         ignoreInputUntil = Date.now() + SHOW_INPUT_GRACE_MS;
         lastMouseX = null;
         lastMouseY = null;
+        releasePageMedia();
+        setScreensaverActive(true);
         overlayEl.classList.add('cr-ss-visible');
-        document.getElementById('cr-ss-info-panel').style.display = 'none';
-        updateClock();
+        const panel = document.getElementById('cr-ss-info-panel');
+        if (panel) panel.style.display = 'none';
+        armClock();
         updateChoreSummary();
-        clearInterval(clockTimer);
-        clockTimer = setInterval(updateClock, 1000);
-        clearInterval(choreSummaryTimer);
-        choreSummaryTimer = setInterval(updateChoreSummary, CHORE_SUMMARY_REFRESH_MS);
+        armSummary();
         startSlideshow();
     }
 
     function hideScreensaver() {
-        if (!showing) return;
+        if (!showing && !(overlayEl && overlayEl.classList.contains('cr-ss-visible'))) return;
         showing = false;
         forcedPreview = false;
         gesture = null;
+        videoPlaying = false;
         if (overlayEl) overlayEl.classList.remove('cr-ss-visible');
-        layerEls.forEach(l => {
-            if (l) {
-                clearLayerMedia(l);
-                l.className = 'cr-ss-layer';
-            }
-        });
         stopSlideshow();
-        clearInterval(clockTimer);
+        clearTimeout(clockTimer);
         clockTimer = null;
-        clearInterval(choreSummaryTimer);
+        clearTimeout(choreSummaryTimer);
         choreSummaryTimer = null;
+        setScreensaverActive(false);
+        if (configStale) {
+            configStale = false;
+            pullConfig();
+        }
+    }
+
+    function pullConfig() {
+        if (videoPlaying) {
+            configStale = true;
+            return;
+        }
+        fetchConfig().then(cfg => {
+            if (!cfg) return;
+            const prevPhotos = ((config && config.photos) || []).join('\n');
+            const nextPhotos = (cfg.photos || []).join('\n');
+            config = cfg;
+            applyOverlayMode();
+            if (prevPhotos !== nextPhotos) {
+                buildOrder();
+                if (showing && !videoPlaying) showSlide(1);
+            }
+            if (!showing) resetIdleTimer();
+        });
     }
 
     function init() {
         injectStylesheet();
         fetchConfig().then(cfg => {
-            config = cfg || { enabled: false, photos: [] };
+            config = cfg || { enabled: false, photos: [], lite: false };
             resetIdleTimer();
         });
-        setInterval(() => {
-            fetchConfig().then(cfg => {
-                if (!cfg) return;
-                const prevPhotos = ((config && config.photos) || []).join('\n');
-                const nextPhotos = (cfg.photos || []).join('\n');
-                config = cfg;
-                if (prevPhotos !== nextPhotos) {
-                    buildOrder();
-                    if (showing) showSlide(1);
-                }
-                if (!showing) resetIdleTimer();
-            });
-        }, CONFIG_REFRESH_MS);
+        configTimer = setInterval(pullConfig, CONFIG_REFRESH_MS);
 
         ACTIVITY_EVENTS.forEach(evt => document.addEventListener(evt, onActivity, { passive: true }));
         document.addEventListener('mousemove', onActivity, { passive: true });
@@ -561,10 +709,21 @@
         syncIdle: syncIdle,
         next: function () { if (showing) showSlide(1); },
         prev: function () { if (showing) showSlide(-1); },
+        reload: function () { return pullConfig(); },
         preview: function () {
             forcedPreview = true;
             fetchConfig().then(cfg => {
-                config = cfg || { enabled: false, photos: [], idle_timeout: 180, slide_duration: 8, transition: 'kenburns', order: 'shuffle', overlay_clock: true, overlay_chores: false };
+                config = cfg || {
+                    enabled: false,
+                    photos: [],
+                    idle_timeout: 180,
+                    slide_duration: 8,
+                    transition: 'kenburns',
+                    order: 'shuffle',
+                    overlay_clock: true,
+                    overlay_chores: false,
+                    lite: false
+                };
                 showScreensaver();
             });
         }
