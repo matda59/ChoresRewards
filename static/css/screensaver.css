@@ -47,7 +47,9 @@ body.cr-screensaver-active #site-content {
     pointer-events: none;
 }
 
-/* Short, transform-only motion. No permanent will-change, no blur. */
+/* Short, transform-only motion. No permanent will-change, no blur.
+   Ken Burns scales one wrapper. Off-centre origins make that zoom read
+   as a slow pan, and the photo never slides off to a black edge. */
 .cr-ss-stage.is-fade {
     animation: cr-ss-fade 0.2s linear;
 }
@@ -55,12 +57,22 @@ body.cr-screensaver-active #site-content {
     from { opacity: 0.55; }
     to { opacity: 1; }
 }
-.cr-ss-stage.is-kenburns img {
-    animation: cr-ss-kenburns linear forwards;
+.cr-ss-kb {
+    position: absolute;
+    inset: 0;
+    animation-name: cr-ss-kenburns;
+    animation-duration: 12s;
+    animation-timing-function: linear;
+    animation-fill-mode: forwards;
+    transform-origin: center center;
 }
+.cr-ss-stage.kb-0 .cr-ss-kb { transform-origin: 18% 30%; }
+.cr-ss-stage.kb-1 .cr-ss-kb { transform-origin: 82% 28%; }
+.cr-ss-stage.kb-2 .cr-ss-kb { transform-origin: 28% 78%; }
+.cr-ss-stage.kb-3 .cr-ss-kb { transform-origin: 72% 70%; }
 @keyframes cr-ss-kenburns {
-    from { transform: scale(1) translate3d(0, 0, 0); }
-    to   { transform: scale(1.05) translate3d(-1%, -1%, 0); }
+    from { transform: scale(1); }
+    to   { transform: scale(1.2); }
 }
 .cr-ss-stage.is-slide img {
     animation: cr-ss-slide 0.25s ease-out;
@@ -69,9 +81,9 @@ body.cr-screensaver-active #site-content {
     from { transform: translate3d(6%, 0, 0); }
     to { transform: translate3d(0, 0, 0); }
 }
-#cr-screensaver-overlay.cr-ss-lite .cr-ss-stage,
-#cr-screensaver-overlay.cr-ss-simple .cr-ss-stage.is-kenburns img,
-#cr-screensaver-overlay.cr-ss-lite .cr-ss-stage img {
+/* Lite mode drops the short fade. Ken Burns stays: it is the selected
+   effect, and it is only a transform. */
+#cr-screensaver-overlay.cr-ss-lite .cr-ss-stage {
     animation: none;
 }
 

@@ -1,5 +1,5 @@
 // ChoresRewards Service Worker
-const CACHE_NAME = 'choresrewards-v7';
+const CACHE_NAME = 'choresrewards-v8';
 const STATIC_ASSETS = [
   '/static/css/styles.css',
   '/static/js/main.js',

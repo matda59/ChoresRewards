@@ -229,7 +229,7 @@
 <body>
     {% include 'fragments/side_nav.html' %}
     <script src="{{ url_for('static', filename='js/side_nav.js') }}"></script>
-    <script src="{{ url_for('static', filename='js/screensaver.js') }}?v=20261130a"></script>
+    <script src="{{ url_for('static', filename='js/screensaver.js') }}?v=20261205a"></script>
     <header>
         <div class="header-content" style="display:flex;align-items:center;justify-content:space-between;background:linear-gradient(135deg,var(--cr-header-bg-1) 0%,var(--cr-header-bg-2) 100%);padding:0.75rem 1.5rem;border-bottom:1px solid var(--cr-surface-border);">
             <h2 style="color: var(--cr-text-primary);">Chores and Rewards - Settings</h2>
@@ -291,7 +291,7 @@
                             </div>
                             <div>
                                 <label class="settings-field-label" for="screensaver_slide_duration">Slide Duration</label>
-                                <div class="ss-field-hint" style="margin-bottom:0.35rem;">Photos use this timing. Videos play to the end, then wait out any leftover time.</div>
+                                <div class="ss-field-hint" style="margin-bottom:0.35rem;">Photos stay up for this long. A shorter video loops until the next slide. A longer video plays to the end.</div>
                                 <select id="screensaver_slide_duration" name="screensaver_slide_duration" class="modern-input" style="width:100%;">
                                     <option value="5" {% if screensaver.screensaver_slide_duration == '5' %}selected{% endif %}>5 seconds</option>
                                     <option value="8" {% if screensaver.screensaver_slide_duration == '8' %}selected{% endif %}>8 seconds</option>
@@ -333,7 +333,7 @@
                                     <input type="checkbox" name="screensaver_lite" {% if screensaver.screensaver_lite == 'true' %}checked{% endif %}> Lite mode for a slow tablet
                                 </label>
                             </div>
-                            <p class="ss-field-hint">Lite mode cuts slide animation and plays photos only. Videos stay in the library but are not played. Turn this on for the Blaupunkt calendar if the slideshow stutters.</p>
+                            <p class="ss-field-hint">Lite mode plays photos only and skips the heavier slide effects. Videos stay in the library but are not played. Zoom (Ken Burns) still runs, because it is a single CSS transform. Turn this on for the Blaupunkt calendar if the slideshow stutters.</p>
                         </div>
 
                         <div style="display:flex;gap:0.75rem;align-items:center;flex-wrap:wrap;">
@@ -351,7 +351,7 @@
                 <!-- Photo management -->
                 <section class="settings-section" id="screensaver-photos-section">
                     <h4 class="section-title" style="font-size:1rem;"><i class="fas fa-photo-video"></i> Photos &amp; Videos</h4>
-                    <p class="ss-field-hint" style="margin-top:0;">Upload photos and videos to display during the screensaver. Videos play muted (so they can autoplay) and run to the end before the next item. If nothing is uploaded, a subtle animated gradient is shown instead.</p>
+                    <p class="ss-field-hint" style="margin-top:0;">Upload photos and videos to display during the screensaver. Videos play muted (so they can autoplay). A clip shorter than the slide time loops until the next photo. A longer clip plays to the end. If nothing is uploaded, a plain backdrop is shown instead.</p>
                     <p class="ss-field-hint" style="margin-top:0;">Supported: jpg, png, gif, webp, mp4, webm, mov. Copied files straight into the <code>uploads/screensaver</code> folder (e.g. via FTP)? Click "Scan Folder" to pick them up.</p>
                     <div class="ss-upload-row">
                         <label for="ss-photo-input" class="custom-file-label">
@@ -584,7 +584,7 @@
                 return;
             }
             const script = document.createElement('script');
-            script.src = "{{ url_for('static', filename='js/screensaver.js') }}?v=20261130a";
+            script.src = "{{ url_for('static', filename='js/screensaver.js') }}?v=20261205a";
             script.onload = () => window.ChoresScreensaver && window.ChoresScreensaver.preview();
             document.body.appendChild(script);
         });
