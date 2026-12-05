@@ -7,14 +7,58 @@
  * unloaded (removeAttribute src + load()) and removed before the next starts,
  * so a weak tablet is not decoding two clips plus a crossfade.
  *
+ * A clip shorter than the slide interval loops until the slideshow moves on.
+ * A longer clip plays through once. Ken Burns, when selected, is one CSS
+ * scale on a single image — including on a slow tablet and in lite mode.
+ *
  * Gestures while showing:
  *   swipe left  → next photo/video
  *   swipe right → previous photo/video
  *   tap, vertical swipe, pinch, mouse move, wheel, other keys → exit
  */
+(function (root, factory) {
+    const api = factory();
+    if (typeof module === 'object' && module.exports) {
+        module.exports = api;
+    }
+    if (root) root.ScreensaverLogic = api;
+})(typeof window !== 'undefined' ? window : this, function () {
+    function resolveMotion(transition, options) {
+        const chosen = transition || 'kenburns';
+        const opts = options || {};
+        // One transform. Honour it on a slow display and in lite mode so
+        // picking Zoom (Ken Burns) actually moves the photo.
+        if (chosen === 'kenburns') return 'kenburns';
+        if (opts.lite) return 'none';
+        if (opts.simple) return chosen === 'none' ? 'none' : 'fade';
+        return chosen;
+    }
+
+    function videoPlaybackPlan(clipSeconds, slideSeconds) {
+        const slideMs = Math.max(Number(slideSeconds) || 8, 3) * 1000;
+        const known = typeof clipSeconds === 'number' && isFinite(clipSeconds) && clipSeconds > 0;
+        if (!known) {
+            // Duration not ready yet. Loop so the clip cannot freeze, and
+            // keep the old safety cap if the length never arrives.
+            return { loop: true, holdMs: 5 * 60 * 1000, waitForEnd: false, known: false };
+        }
+        const clipMs = clipSeconds * 1000;
+        if (clipMs + 400 < slideMs) {
+            return { loop: true, holdMs: slideMs, waitForEnd: false, known: true };
+        }
+        return { loop: false, holdMs: clipMs + 1500, waitForEnd: true, known: true };
+    }
+
+    return {
+        resolveMotion: resolveMotion,
+        videoPlaybackPlan: videoPlaybackPlan
+    };
+});
+
 (function () {
     'use strict';
 
+    if (typeof document === 'undefined' || typeof window === 'undefined') return;
     if (window.ChoresScreensaver) return;
 
     const CONFIG_URL = '/api/screensaver/config';
@@ -56,7 +100,7 @@
         const link = document.createElement('link');
         link.id = 'cr-screensaver-css';
         link.rel = 'stylesheet';
-        link.href = '/static/css/screensaver.css?v=20261130a';
+        link.href = '/static/css/screensaver.css?v=20261205a';
         document.head.appendChild(link);
     }
 
@@ -77,10 +121,10 @@
     }
 
     function motionName() {
-        if (liteMode()) return 'none';
-        const chosen = (config && config.transition) || 'kenburns';
-        if (simpleMotion()) return chosen === 'none' ? 'none' : 'fade';
-        return chosen;
+        return window.ScreensaverLogic.resolveMotion((config && config.transition) || 'kenburns', {
+            lite: liteMode(),
+            simple: simpleMotion()
+        });
     }
 
     function applyOverlayMode() {
@@ -427,11 +471,34 @@
         img.src = url;
     }
 
+    function applyVideoLoop(videoEl, plan, gen, advance) {
+        videoEl.loop = !!plan.loop;
+        if (plan.loop) videoEl.setAttribute('loop', '');
+        else videoEl.removeAttribute('loop');
+        if (plan.loop) {
+            // Some tablet browsers ignore the loop attribute and freeze on
+            // the last frame. Restart until the slide timer moves on.
+            videoEl.addEventListener('ended', function restartClip() {
+                if (gen !== slideGen || !showing) return;
+                try {
+                    videoEl.currentTime = 0;
+                    const pending = videoEl.play();
+                    if (pending && typeof pending.catch === 'function') pending.catch(function () {});
+                } catch (err) { /* ignore */ }
+            });
+            return;
+        }
+        if (plan.waitForEnd) {
+            videoEl.addEventListener('ended', advance, { once: true });
+        }
+    }
+
     function armSlideAdvance(kind, videoEl) {
         clearTimeout(slideTimer);
         slideTimer = null;
         if (!showing) return;
-        const duration = Math.max((config && config.slide_duration) || 8, 3) * 1000;
+        const slideSeconds = (config && config.slide_duration) || 8;
+        const duration = Math.max(slideSeconds, 3) * 1000;
         const gen = slideGen;
 
         const advance = () => {
@@ -440,16 +507,7 @@
                 slideTimer = setTimeout(advance, 1000);
                 return;
             }
-            showSlide(1);
-        };
-
-        if (kind === 'video' && videoEl) {
-            let finished = false;
-            const started = Date.now();
-            const afterClip = () => {
-                if (finished || gen !== slideGen || !showing) return;
-                finished = true;
-                clearTimeout(slideTimer);
+            if (kind === 'video') {
                 videoPlaying = false;
                 armClock();
                 if (summaryStale) {
@@ -461,14 +519,14 @@
                     configStale = false;
                     pullConfig();
                 }
-                const wait = Math.max(0, duration - (Date.now() - started));
-                slideTimer = setTimeout(advance, wait);
-            };
-            videoEl.addEventListener('ended', afterClip, { once: true });
-            const clipMs = (videoEl.duration && isFinite(videoEl.duration) && videoEl.duration > 0)
-                ? videoEl.duration * 1000
-                : 5 * 60 * 1000;
-            slideTimer = setTimeout(afterClip, clipMs + 1500);
+            }
+            showSlide(1);
+        };
+
+        if (kind === 'video' && videoEl) {
+            const plan = window.ScreensaverLogic.videoPlaybackPlan(videoEl.duration, slideSeconds);
+            applyVideoLoop(videoEl, plan, gen, advance);
+            slideTimer = setTimeout(advance, plan.holdMs);
             return;
         }
 
@@ -545,19 +603,28 @@
             skipFails = 0;
             if (fallback) fallback.style.display = 'none';
             clearStage();
-            stageEl.appendChild(el);
             stageEl.className = 'cr-ss-stage';
+            let shown = el;
             if (revealedKind === 'image' && motion === 'kenburns') {
-                stageEl.classList.add('is-kenburns');
-                el.style.animationDuration = `${Math.max((config.slide_duration || 8) + 1, 4)}s`;
+                // Scale a wrapper, not the replaced <img>. A slow WebView
+                // often ignores a transform on the image itself.
+                const frame = document.createElement('div');
+                frame.className = 'cr-ss-kb';
+                frame.appendChild(el);
+                const variant = ((currentOrderIdx % 4) + 4) % 4;
+                stageEl.classList.add('is-kenburns', 'kb-' + variant);
+                const seconds = Math.max((config && config.slide_duration) || 8, 4);
+                frame.style.animationDuration = seconds + 's';
+                shown = frame;
             } else if (revealedKind === 'image' && motion === 'slide') {
                 stageEl.classList.add('is-slide');
-            } else if (revealedKind === 'image' && motion === 'fade') {
-                stageEl.classList.add('is-fade');
-            } else if (revealedKind === 'image' && motion === 'crossfade') {
+            } else if (revealedKind === 'image' && (motion === 'fade' || motion === 'crossfade')) {
                 stageEl.classList.add('is-fade');
             }
+            stageEl.appendChild(shown);
             videoPlaying = revealedKind === 'video';
+            // Set loop before play(), so a short clip cannot end on a frozen frame.
+            armSlideAdvance(revealedKind, revealedKind === 'video' ? el : null);
             if (videoPlaying) {
                 clearTimeout(clockTimer);
                 clockTimer = null;
@@ -569,7 +636,6 @@
                 armSummary();
                 preloadAhead(step < 0 ? -1 : 1);
             }
-            armSlideAdvance(revealedKind, revealedKind === 'video' ? el : null);
         };
 
         if (kind === 'video') {

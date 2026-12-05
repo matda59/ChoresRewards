@@ -1869,8 +1869,38 @@ body.nav-measuring .org-list-wrap {
 [data-theme="light"] .meal-card-ing-name {
     color: var(--text-color);
 }
+[data-theme="light"] .meal-card-actions {
+    background: rgba(15,23,42,0.03);
+}
 [data-theme="light"] .meal-card-btn--plan {
-    color: rgba(15,23,42,0.35);
+    color: #5b21b6;
+    background: rgba(124, 58, 237, 0.1);
+    border-color: rgba(124, 58, 237, 0.28);
+}
+[data-theme="light"] .meal-card-btn--plan:hover,
+[data-theme="light"] .meal-card-btn--planned {
+    color: #4c1d95;
+    background: rgba(124, 58, 237, 0.16);
+    border-color: rgba(124, 58, 237, 0.4);
+}
+[data-theme="light"] .meal-card-text-btn:not(.meal-card-btn--plan):not(.meal-card-btn--active) {
+    color: #1e40af;
+    background: rgba(37, 99, 235, 0.08);
+    border-color: rgba(37, 99, 235, 0.22);
+}
+[data-theme="light"] .meal-card-btn--active {
+    color: #166534;
+    background: rgba(22, 163, 74, 0.12);
+    border-color: rgba(22, 163, 74, 0.3);
+}
+[data-theme="light"] .meal-ingredients-toggle {
+    color: rgba(15,23,42,0.55);
+    border-top-color: rgba(15,23,42,0.08);
+}
+[data-theme="light"] .meal-ingredients-toggle:hover,
+[data-theme="light"] .meal-ingredients-toggle.is-open {
+    color: rgba(15,23,42,0.85);
+    background: rgba(15,23,42,0.05);
 }
 [data-theme="light"] .meal-card-btn--delete {
     color: rgba(15,23,42,0.3);
@@ -6113,11 +6143,37 @@ label,
     border: 1px solid rgba(96,165,250,0.22);
 }
 .meal-card-action-btn:hover { background: rgba(96,165,250,0.28); color: #93c5fd; }
+.meal-card-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 8px 10px;
+    background: rgba(255,255,255,0.03);
+}
+.meal-card-text-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    flex: 1 1 9.5rem;
+    min-width: 0;
+    min-height: 36px;
+    padding: 6px 10px;
+    font-size: 0.78rem;
+    font-weight: 700;
+    line-height: 1.1;
+    white-space: nowrap;
+}
+.meal-card-text-btn span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
 .meal-card-btn--active { background: rgba(34,197,94,0.14); color: #86efac; border-color: rgba(34,197,94,0.28); }
 .meal-card-btn--active:hover { background: rgba(248,113,113,0.15); color: #fca5a5; border-color: rgba(248,113,113,0.28); }
-.meal-card-btn--planned { background: rgba(167,139,250,0.12); color: rgba(196,181,253,0.6); border-color: rgba(167,139,250,0.2); cursor: default; opacity: 0.8; }
-.meal-card-btn--plan { background: transparent; color: rgba(255,255,255,0.3); border-color: transparent; }
-.meal-card-btn--plan:hover { background: rgba(167,139,250,0.18); color: #c4b5fd; border-color: rgba(167,139,250,0.35); }
+.meal-card-btn--plan { background: rgba(167,139,250,0.16); color: #ddd6fe; border-color: rgba(167,139,250,0.38); }
+.meal-card-btn--plan:hover { background: rgba(167,139,250,0.28); color: #fff; border-color: rgba(167,139,250,0.5); }
+.meal-card-btn--planned { background: rgba(167,139,250,0.26); color: #ede9fe; border-color: rgba(196,181,253,0.55); }
+.meal-card-btn--planned:hover { background: rgba(167,139,250,0.36); color: #fff; }
 .meal-card-btn--delete { background: transparent; color: rgba(255,255,255,0.22); border-color: transparent; }
 .meal-card-btn--delete:hover { background: rgba(248,113,113,0.15); color: #fca5a5; border-color: rgba(248,113,113,0.28); }
 
@@ -6311,7 +6367,8 @@ label,
     border-color: rgba(248,113,113,0.35);
     color: #fca5a5;
 }
-.meal-comments-toggle {
+.meal-comments-toggle,
+.meal-ingredients-toggle {
     width: 100%;
     display: flex;
     align-items: center;
@@ -6325,8 +6382,15 @@ label,
     cursor: pointer;
     border-radius: 6px;
 }
+.meal-ingredients-toggle {
+    padding: 8px 12px;
+    border-top: 1px solid rgba(255,255,255,0.07);
+    border-radius: 0;
+}
 .meal-comments-toggle:hover,
-.meal-comments-toggle.is-open {
+.meal-comments-toggle.is-open,
+.meal-ingredients-toggle:hover,
+.meal-ingredients-toggle.is-open {
     color: #e2e8f0;
     background: rgba(255,255,255,0.04);
 }
@@ -6335,7 +6399,8 @@ label,
     font-size: 0.65rem;
     transition: transform 0.18s;
 }
-.meal-comments-toggle.is-open .meal-comments-chevron {
+.meal-comments-toggle.is-open .meal-comments-chevron,
+.meal-ingredients-toggle.is-open .meal-comments-chevron {
     transform: rotate(180deg);
 }
 .meal-comments-list {

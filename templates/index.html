@@ -57,7 +57,7 @@
         <meta http-equiv="Pragma" content="no-cache">
         <meta http-equiv="Expires" content="0">
         <title>ChoresRewards</title>
-        <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}?v=20261114a">
+        <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}?v=20261205a">
         <!-- Add Font Awesome for icons -->
         <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
                 <script src="{{ url_for('static', filename='js/auth.js') }}"></script>
@@ -503,7 +503,7 @@ window.addEventListener('DOMContentLoaded', function() {
 {% include 'fragments/side_nav.html' %}
 <script src="{{ url_for('static', filename='js/side_nav.js') }}"></script>
 <script src="{{ url_for('static', filename='js/section_views.js') }}?v=20261130a"></script>
-<script src="{{ url_for('static', filename='js/screensaver.js') }}?v=20261130a"></script>
+<script src="{{ url_for('static', filename='js/screensaver.js') }}?v=20261205a"></script>
 <!-- Toast container for notifications -->
 <div id="toast-container" style="position:fixed;top:24px;right:24px;z-index:99999;display:flex;flex-direction:column;gap:12px;"></div>
 <!-- Now moved below the main heading -->
@@ -4910,6 +4910,7 @@ function deleteReward(rewardId) {
     let mealSocial = {{ meal_social | default({}, true) | tojson }};
     const familyMembers = {{ family_members | default([], true) | tojson }};
     const openMealComments = new Set();
+    const openMealIngredients = new Set();
     const MEAL_AUTHOR_STORAGE = 'meal-library-author';
     // Expose for use by meal planner script
     window.mealImages = mealImages;
@@ -6095,42 +6096,18 @@ function deleteReward(rewardId) {
                 imgArea.appendChild(ph);
             }
             card.appendChild(imgArea);
-            // Card header
+            // Card header — name, with delete kept as a small icon
             const hdr = document.createElement('div');
             hdr.className = 'meal-card-header';
             const titleEl = document.createElement('span');
             titleEl.className = 'meal-card-title'; titleEl.textContent = displayName;
             hdr.appendChild(titleEl);
-            // Planner button
-            const planBtn = document.createElement('button');
-            planBtn.type = 'button';
-            planBtn.className = 'meal-card-action-btn meal-card-btn--plan';
-            planBtn.title = 'Add to this week\'s meal planner';
-            planBtn.innerHTML = '<i class="fas fa-calendar-plus"></i>';
-            planBtn.addEventListener('click', () => window.addMealToPlanner?.(displayName));
-            hdr.appendChild(planBtn);
-            const cartBtn = document.createElement('button');
-            cartBtn.type = 'button';
-            if (isActive) {
-                cartBtn.className = 'meal-card-action-btn meal-card-btn--active';
-                cartBtn.title = 'Remove from shopping run';
-                cartBtn.innerHTML = '<i class="fas fa-cart-arrow-down"></i>';
-                cartBtn.addEventListener('click', () => { shoppingActive = shoppingActive.filter(k => k !== mealKey); renderIngredientsLibrary(); renderShoppingList(); debouncedSave(); });
-            } else if (isPlanned) {
-                cartBtn.className = 'meal-card-action-btn meal-card-btn--planned';
-                cartBtn.title = "In this week's meal plan — click to also add to shopping run";
-                cartBtn.innerHTML = '<i class="fas fa-calendar-check"></i>';
-                cartBtn.addEventListener('click', () => addMealToShoppingRun(mealKey));
-            } else {
-                cartBtn.className = 'meal-card-action-btn';
-                cartBtn.title = 'Add to shopping run';
-                cartBtn.innerHTML = '<i class="fas fa-cart-plus"></i>';
-                cartBtn.addEventListener('click', () => addMealToShoppingRun(mealKey));
-            }
-            hdr.appendChild(cartBtn);
             const delBtn = document.createElement('button');
-            delBtn.type = 'button'; delBtn.className = 'meal-card-action-btn meal-card-btn--delete'; delBtn.title = 'Delete meal';
-            delBtn.innerHTML = '<i class="fas fa-trash"></i>';
+            delBtn.type = 'button';
+            delBtn.className = 'meal-card-action-btn meal-card-btn--delete';
+            delBtn.title = 'Delete meal';
+            delBtn.setAttribute('aria-label', `Delete ${displayName}`);
+            delBtn.innerHTML = '<i class="fas fa-trash" aria-hidden="true"></i>';
             delBtn.addEventListener('click', () => {
                 showUnifiedModal({
                     icon: '<i class="fas fa-trash" style="color:#f87171;"></i>',
@@ -6139,6 +6116,8 @@ function deleteReward(rewardId) {
                         { text: 'Delete', color: '#ef4444', onClick: () => {
                             delete mealIngredients[mealKey]; delete mealImages[mealKey]; delete mealSocial[mealKey];
                             shoppingActive = shoppingActive.filter(k => k !== mealKey);
+                            openMealIngredients.delete(mealKey);
+                            openMealComments.delete(mealKey);
                             Object.keys(shoppingHidden).forEach(sid => { shoppingHidden[sid] = shoppingHidden[sid].filter(k => k !== mealKey); });
                             fetch('/api/meal_social/delete', {
                                 method: 'POST',
@@ -6153,7 +6132,69 @@ function deleteReward(rewardId) {
             });
             hdr.appendChild(delBtn);
             card.appendChild(hdr);
-            // Ingredients list
+
+            const actions = document.createElement('div');
+            actions.className = 'meal-card-actions';
+            const planBtn = document.createElement('button');
+            planBtn.type = 'button';
+            planBtn.className = 'meal-card-action-btn meal-card-text-btn meal-card-btn--plan'
+                + (isPlanned ? ' meal-card-btn--planned' : '');
+            planBtn.innerHTML = `<i class="fas ${isPlanned ? 'fa-calendar-check' : 'fa-calendar-plus'}" aria-hidden="true"></i><span>Plan meal</span>`;
+            planBtn.title = isPlanned
+                ? 'Already on this week\'s meal plan — tap to add another day'
+                : 'Add to this week\'s meal planner';
+            planBtn.setAttribute('aria-label', isPlanned
+                ? `Plan meal. ${displayName} is already on this week's meal plan. Tap to add another day.`
+                : `Plan meal. Add ${displayName} to this week's meal planner.`);
+            planBtn.addEventListener('click', () => window.addMealToPlanner?.(displayName));
+            actions.appendChild(planBtn);
+
+            const cartBtn = document.createElement('button');
+            cartBtn.type = 'button';
+            cartBtn.className = 'meal-card-action-btn meal-card-text-btn';
+            if (isActive) {
+                cartBtn.classList.add('meal-card-btn--active');
+                cartBtn.innerHTML = '<i class="fas fa-cart-arrow-down" aria-hidden="true"></i><span>Remove</span>';
+                cartBtn.title = 'On this shopping run — tap to remove';
+                cartBtn.setAttribute('aria-label', `Remove ${displayName} from the shopping run`);
+                cartBtn.addEventListener('click', () => { shoppingActive = shoppingActive.filter(k => k !== mealKey); renderIngredientsLibrary(); renderShoppingList(); debouncedSave(); });
+            } else {
+                cartBtn.innerHTML = '<i class="fas fa-cart-plus" aria-hidden="true"></i><span>Add to shopping</span>';
+                cartBtn.title = 'Add ingredients to the shopping run';
+                cartBtn.setAttribute('aria-label', `Add ${displayName} to the shopping run`);
+                cartBtn.addEventListener('click', () => addMealToShoppingRun(mealKey));
+            }
+            actions.appendChild(cartBtn);
+            card.appendChild(actions);
+
+            const ingredientsOpen = openMealIngredients.has(mealKey);
+            const ingToggle = document.createElement('button');
+            ingToggle.type = 'button';
+            ingToggle.className = 'meal-ingredients-toggle' + (ingredientsOpen ? ' is-open' : '');
+            ingToggle.setAttribute('aria-expanded', ingredientsOpen ? 'true' : 'false');
+            ingToggle.setAttribute('aria-label', ingredientsOpen
+                ? `Hide ingredients for ${displayName}`
+                : `Show ingredients for ${displayName}`);
+            ingToggle.innerHTML = `<i class="fas fa-list" aria-hidden="true"></i><span>Ingredients${items.length ? ` (${items.length})` : ''}</span><i class="fas fa-chevron-down meal-comments-chevron" aria-hidden="true"></i>`;
+            ingToggle.addEventListener('click', () => {
+                if (openMealIngredients.has(mealKey)) openMealIngredients.delete(mealKey);
+                else openMealIngredients.add(mealKey);
+                renderIngredientsLibrary();
+                document.querySelectorAll('.meal-card').forEach(cardEl => {
+                    if (cardEl.dataset.meal !== mealKey) return;
+                    const again = cardEl.querySelector('.meal-ingredients-toggle');
+                    if (again) again.focus();
+                });
+            });
+            card.appendChild(ingToggle);
+
+            if (!ingredientsOpen) {
+                card.appendChild(buildMealSocialSection(mealKey));
+                grid.appendChild(card);
+                return;
+            }
+
+            // Ingredients list — only built once the card is expanded
             const ingList = document.createElement('div');
             ingList.className = 'meal-card-ing-list';
             if (!items.length) {
@@ -6173,7 +6214,10 @@ function deleteReward(rewardId) {
                     const rmBtn = document.createElement('button'); rmBtn.type = 'button'; rmBtn.className = 'meal-card-ing-btn meal-card-ing-btn--remove'; rmBtn.innerHTML = '&#x2715;'; rmBtn.title = 'Remove';
                     rmBtn.addEventListener('click', () => {
                         mealIngredients[mealKey].splice(idx, 1);
-                        if (!mealIngredients[mealKey].length) delete mealIngredients[mealKey];
+                        if (!mealIngredients[mealKey].length) {
+                            delete mealIngredients[mealKey];
+                            openMealIngredients.delete(mealKey);
+                        }
                         renderIngredientsLibrary(); renderShoppingList(); debouncedIngredientSave();
                     });
                     [nEl, qEl, sIco, edBtn, rmBtn].forEach(el => row.appendChild(el));
@@ -6374,6 +6418,7 @@ function deleteReward(rewardId) {
         if (!mealIngredients[mealKey]) mealIngredients[mealKey] = [];
         if (!mealIngredients[mealKey].some(i => i.name.toLowerCase() === ingName.toLowerCase())) {
             mealIngredients[mealKey].push({ name: ingName, store, qty });
+            openMealIngredients.add(mealKey);
             if (mealSel?.value === '__new__') {
                 // reset the new-name input and re-select the just-created meal
                 if (mealNewName) mealNewName.value = '';
