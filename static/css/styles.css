@@ -1905,6 +1905,32 @@ body.nav-measuring .org-list-wrap {
 [data-theme="light"] .meal-card-btn--delete {
     color: rgba(15,23,42,0.3);
 }
+[data-theme="light"] .meal-plan-sheet {
+    background: #f8fafc;
+    color: #0f172a;
+    border-color: rgba(15,23,42,0.12);
+}
+[data-theme="light"] .meal-plan-sheet-close,
+[data-theme="light"] .meal-plan-slot-row button,
+[data-theme="light"] .meal-plan-day {
+    background: rgba(15,23,42,0.04);
+    border-color: rgba(15,23,42,0.12);
+    color: #0f172a;
+}
+[data-theme="light"] .meal-plan-slot-row button.is-selected,
+[data-theme="light"] .meal-plan-day.is-today {
+    background: rgba(124, 58, 237, 0.12);
+    border-color: rgba(91, 33, 182, 0.45);
+}
+[data-theme="light"] .meal-plan-sheet-hint,
+[data-theme="light"] .meal-plan-sheet-status,
+[data-theme="light"] .meal-plan-week h4 {
+    color: rgba(15,23,42,0.55);
+}
+[data-theme="light"] .meal-plan-today-tag {
+    background: rgba(37, 99, 235, 0.16);
+    color: #1e3a8a;
+}
 [data-theme="light"] .meal-card-ing-row {
     border-bottom-color: rgba(15,23,42,0.06);
 }
@@ -4522,6 +4548,150 @@ label,
     gap: 8px;
     overflow-x: auto;
     padding-bottom: 4px;
+}
+
+/* Plan-meal day sheet. Static layout, no animation, so a slow tablet can open it. */
+.meal-plan-sheet-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 80000;
+    background: rgba(2, 6, 23, 0.62);
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    padding: 12px;
+}
+.meal-plan-sheet {
+    width: min(760px, 100%);
+    max-height: min(92vh, 740px);
+    overflow: auto;
+    background: #1e293b;
+    color: #f8fafc;
+    border-radius: 16px;
+    border: 1px solid rgba(255,255,255,0.12);
+    padding: 14px 14px 16px;
+    box-shadow: 0 12px 40px rgba(0,0,0,0.35);
+}
+.meal-plan-sheet-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.meal-plan-sheet-head h3 {
+    margin: 0;
+    flex: 1;
+    font-size: 1.15rem;
+    line-height: 1.25;
+}
+.meal-plan-sheet-close {
+    width: 44px;
+    height: 44px;
+    border: none;
+    border-radius: 10px;
+    background: rgba(255,255,255,0.08);
+    color: inherit;
+    font-size: 1.2rem;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+.meal-plan-slot-row {
+    display: flex;
+    gap: 8px;
+    margin: 12px 0 8px;
+}
+.meal-plan-slot-row button {
+    flex: 1;
+    min-height: 48px;
+    border-radius: 12px;
+    border: 1px solid rgba(255,255,255,0.16);
+    background: rgba(255,255,255,0.05);
+    color: inherit;
+    font-weight: 700;
+    font-size: 0.95rem;
+    cursor: pointer;
+}
+.meal-plan-slot-row button.is-selected {
+    background: rgba(167,139,250,0.28);
+    border-color: rgba(196,181,253,0.65);
+}
+.meal-plan-sheet-hint,
+.meal-plan-sheet-status {
+    margin: 0 0 10px;
+    font-size: 0.82rem;
+    color: rgba(248,250,252,0.62);
+}
+.meal-plan-weeks {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 12px;
+}
+.meal-plan-week h4 {
+    margin: 0 0 6px;
+    font-size: 0.75rem;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: rgba(248,250,252,0.5);
+}
+.meal-plan-day {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 52px;
+    margin: 0 0 6px;
+    padding: 8px 12px;
+    border-radius: 12px;
+    border: 1px solid rgba(255,255,255,0.1);
+    background: rgba(255,255,255,0.04);
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+.meal-plan-day-name {
+    display: block;
+    font-weight: 700;
+    font-size: 0.98rem;
+}
+.meal-plan-day-date {
+    display: block;
+    font-size: 0.78rem;
+    opacity: 0.7;
+}
+.meal-plan-today-tag {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: rgba(96,165,250,0.28);
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    vertical-align: 1px;
+}
+.meal-plan-day.is-today {
+    border-color: rgba(96,165,250,0.75);
+    background: rgba(96,165,250,0.16);
+}
+.meal-plan-day-current {
+    margin-left: auto;
+    max-width: 46%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.82rem;
+    opacity: 0.85;
+}
+.meal-plan-day.is-past,
+.meal-plan-day:disabled {
+    opacity: 0.38;
+    cursor: default;
+}
+.meal-plan-sheet.is-busy .meal-plan-day:not(:disabled) {
+    opacity: 0.55;
+}
+@media (min-width: 720px) {
+    .meal-plan-sheet-backdrop { align-items: center; }
+    .meal-plan-weeks { grid-template-columns: 1fr 1fr; }
 }
 
 .meal-day-card {

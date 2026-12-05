@@ -57,7 +57,7 @@
         <meta http-equiv="Pragma" content="no-cache">
         <meta http-equiv="Expires" content="0">
         <title>ChoresRewards</title>
-        <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}?v=20261205a">
+        <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}?v=20261205b">
         <!-- Add Font Awesome for icons -->
         <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
                 <script src="{{ url_for('static', filename='js/auth.js') }}"></script>
@@ -4086,7 +4086,7 @@ function deleteReward(rewardId) {
     </div>
 </section>
 
-<script src="{{ url_for('static', filename='js/meal_plan_logic.js') }}?v=20261021a"></script>
+<script src="{{ url_for('static', filename='js/meal_plan_logic.js') }}?v=20261205b"></script>
 <script>
 (() => {
     const plannerGrid = document.getElementById('meal-planner-editable');
@@ -4795,30 +4795,292 @@ function deleteReward(rewardId) {
     syncAllSlotDisplays();
     updateNavLabels(currentWeekStart);
 
-    // Expose so meal library cards can add meals to the planner
-    window.addMealToPlanner = function(mealName) {
-        // Try to find an empty slot from today onwards (dinner preferred, then lunch, then breakfast)
-        const mealOrder = ['dinner', 'lunch', 'breakfast'];
-        const today = "{{ current_date.isoformat() }}";
-        const slots = [...plannerGrid.querySelectorAll('.meal-slot')];
-        // Sort by date then by meal preference
-        const sorted = slots.slice().sort((a, b) => {
-            const dA = a.dataset.day, dB = b.dataset.day;
-            if (dA !== dB) return dA < dB ? -1 : 1;
-            return mealOrder.indexOf(a.dataset.meal) - mealOrder.indexOf(b.dataset.meal);
+    // The planner section is parked off-document on other pages. Read it directly.
+    window.readPlannerSlots = function () {
+        return plannerGrid.querySelectorAll('.meal-slot');
+    };
+
+    const PLAN_MEAL_TODAY = "{{ current_date.isoformat() }}";
+    const PLAN_SLOT_LABELS = { breakfast: 'Breakfast', lunch: 'Lunch', dinner: 'Dinner' };
+
+    function findPlannerSlot(dateIso, mealKey) {
+        let found = null;
+        plannerGrid.querySelectorAll('.meal-slot').forEach(slot => {
+            if (slot.dataset.day === dateIso && slot.dataset.meal === mealKey) found = slot;
         });
-        // Find first empty slot on or after today
-        const target = sorted.find(s => s.dataset.day >= today && !normalizeText(s.querySelector('.meal-input')?.value));
-        if (!target) {
-            showPlannerToast('No empty slots this week — navigate to next week first', 'error');
+        return found;
+    }
+
+    function applySlotToGrid(dateIso, mealKey, value) {
+        const slot = findPlannerSlot(dateIso, mealKey);
+        if (!slot) return false;
+        const input = slot.querySelector('.meal-input');
+        if (input) input.value = value;
+        const pickerInput = slot.querySelector('.meal-picker-input');
+        if (pickerInput) pickerInput.value = value;
+        delete slot.dataset.stopWeekly;
+        markSlotWeekly(slot);
+        syncSlotDisplay(slot);
+        return true;
+    }
+
+    function overlayGridOntoPlans(plans) {
+        plannerGrid.querySelectorAll('.meal-slot').forEach(slot => {
+            const day = slot.dataset.day;
+            const meal = slot.dataset.meal;
+            if (!day || !meal) return;
+            if (!plans[day]) plans[day] = { breakfast: '', lunch: '', dinner: '' };
+            plans[day][meal] = normalizeText(slot.querySelector('.meal-input')?.value);
+        });
+        return plans;
+    }
+
+    async function loadPickerPlans(weeks) {
+        const starts = [weeks.thisWeek.start, weeks.nextWeek.start];
+        const responses = await Promise.all(starts.map(ws =>
+            fetch('/api/meal_planner?week_start=' + encodeURIComponent(ws), { credentials: 'same-origin' })
+                .then(res => res.ok ? res.json() : null)
+                .catch(() => null)
+        ));
+        const plans = {};
+        let any = false;
+        responses.forEach(data => {
+            if (!data || !data.success || !data.plan) return;
+            any = true;
+            Object.keys(data.plan).forEach(day => {
+                const row = data.plan[day] || {};
+                plans[day] = {
+                    breakfast: normalizeText(row.breakfast),
+                    lunch: normalizeText(row.lunch),
+                    dinner: normalizeText(row.dinner)
+                };
+            });
+        });
+        if (!any) throw new Error('Could not load the meal plan');
+        return overlayGridOntoPlans(plans);
+    }
+
+    function openPlanMealPicker(mealName) {
+        const name = normalizeText(mealName);
+        if (!name || !window.MealPlanLogic) return;
+        const weeks = window.MealPlanLogic.planPickerWeeks(PLAN_MEAL_TODAY);
+        if (!weeks.thisWeek) {
+            showPlannerToast('Could not build the week', 'error');
             return;
         }
-        const input = target.querySelector('.meal-input');
-        if (input) input.value = mealName;
-        syncSlotDisplay(target);
-        savePlan(true).catch(err => showPlannerToast(err.message || 'Save failed', 'error'));
-        showPlannerToast(`${mealName} added to ${target.dataset.day}`, 'success');
-    };
+        document.getElementById('meal-plan-sheet-backdrop')?.remove();
+
+        const backdrop = document.createElement('div');
+        backdrop.id = 'meal-plan-sheet-backdrop';
+        backdrop.className = 'meal-plan-sheet-backdrop';
+
+        const sheet = document.createElement('div');
+        sheet.className = 'meal-plan-sheet';
+        sheet.setAttribute('role', 'dialog');
+        sheet.setAttribute('aria-modal', 'true');
+        sheet.setAttribute('aria-labelledby', 'meal-plan-sheet-title');
+
+        const head = document.createElement('div');
+        head.className = 'meal-plan-sheet-head';
+        const title = document.createElement('h3');
+        title.id = 'meal-plan-sheet-title';
+        title.textContent = 'Plan ' + name;
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.className = 'meal-plan-sheet-close';
+        closeBtn.setAttribute('aria-label', 'Close');
+        closeBtn.textContent = '✕';
+        head.appendChild(title);
+        head.appendChild(closeBtn);
+        sheet.appendChild(head);
+
+        const slotRow = document.createElement('div');
+        slotRow.className = 'meal-plan-slot-row';
+        slotRow.setAttribute('role', 'radiogroup');
+        slotRow.setAttribute('aria-label', 'Which meal');
+        sheet.appendChild(slotRow);
+
+        const hint = document.createElement('p');
+        hint.className = 'meal-plan-sheet-hint';
+        hint.textContent = 'Tap a day. If that meal already has something, it is replaced.';
+        sheet.appendChild(hint);
+
+        const status = document.createElement('p');
+        status.className = 'meal-plan-sheet-status';
+        status.setAttribute('aria-live', 'polite');
+        status.textContent = 'Loading this week and next…';
+        sheet.appendChild(status);
+
+        const weeksWrap = document.createElement('div');
+        weeksWrap.className = 'meal-plan-weeks';
+        sheet.appendChild(weeksWrap);
+        backdrop.appendChild(sheet);
+
+        let slotKey = 'dinner';
+        let plans = {};
+        let loaded = false;
+        let saving = false;
+        let closed = false;
+
+        function closeSheet() {
+            if (closed) return;
+            closed = true;
+            document.removeEventListener('keydown', onKey);
+            backdrop.remove();
+        }
+
+        function onKey(e) {
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                closeSheet();
+            }
+        }
+
+        function existingFor(day) {
+            return normalizeText(plans[day.date] && plans[day.date][slotKey]);
+        }
+
+        function paintDays() {
+            weeksWrap.innerHTML = '';
+            [weeks.thisWeek, weeks.nextWeek].forEach(week => {
+                const block = document.createElement('section');
+                block.className = 'meal-plan-week';
+                const heading = document.createElement('h4');
+                heading.textContent = week.label;
+                block.appendChild(heading);
+                week.days.forEach(day => {
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.className = 'meal-plan-day'
+                        + (day.isToday ? ' is-today' : '')
+                        + (day.isPast ? ' is-past' : '');
+                    btn.disabled = day.isPast || !loaded || saving;
+                    const text = document.createElement('span');
+                    const dayName = document.createElement('span');
+                    dayName.className = 'meal-plan-day-name';
+                    dayName.textContent = day.dayName;
+                    if (day.isToday) {
+                        const tag = document.createElement('span');
+                        tag.className = 'meal-plan-today-tag';
+                        tag.textContent = 'Today';
+                        dayName.appendChild(tag);
+                    }
+                    const dateEl = document.createElement('span');
+                    dateEl.className = 'meal-plan-day-date';
+                    dateEl.textContent = day.dateLabel;
+                    text.appendChild(dayName);
+                    text.appendChild(dateEl);
+                    const current = document.createElement('span');
+                    current.className = 'meal-plan-day-current';
+                    const existing = loaded ? existingFor(day) : '';
+                    if (!loaded) current.textContent = '…';
+                    else if (day.isPast) current.textContent = existing || 'Past';
+                    else if (!existing) current.textContent = 'Free';
+                    else if (existing.toLowerCase() === name.toLowerCase()) current.textContent = 'Already set';
+                    else current.textContent = existing;
+                    btn.appendChild(text);
+                    btn.appendChild(current);
+                    const slotLabel = PLAN_SLOT_LABELS[slotKey];
+                    if (day.isPast) {
+                        btn.setAttribute('aria-label', day.dayName + ' ' + day.dateLabel + ' has passed');
+                    } else if (!loaded) {
+                        btn.setAttribute('aria-label', day.dayName + ' ' + day.dateLabel);
+                    } else if (!existing) {
+                        btn.setAttribute('aria-label', 'Set ' + name + ' as ' + slotLabel + ' on ' + day.dayName + ' ' + day.dateLabel);
+                    } else if (existing.toLowerCase() === name.toLowerCase()) {
+                        btn.setAttribute('aria-label', name + ' is already ' + slotLabel + ' on ' + day.dayName + ' ' + day.dateLabel);
+                    } else {
+                        btn.setAttribute('aria-label', 'Replace ' + existing + ' with ' + name + ' for ' + slotLabel + ' on ' + day.dayName + ' ' + day.dateLabel);
+                    }
+                    btn.addEventListener('click', () => chooseDay(day));
+                    block.appendChild(btn);
+                });
+                weeksWrap.appendChild(block);
+            });
+        }
+
+        function paintSlots() {
+            slotRow.innerHTML = '';
+            ['breakfast', 'lunch', 'dinner'].forEach(key => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'meal-plan-slot' + (key === slotKey ? ' is-selected' : '');
+                btn.setAttribute('role', 'radio');
+                btn.setAttribute('aria-checked', key === slotKey ? 'true' : 'false');
+                btn.textContent = PLAN_SLOT_LABELS[key];
+                btn.addEventListener('click', () => {
+                    if (saving || slotKey === key) return;
+                    slotKey = key;
+                    paintSlots();
+                    paintDays();
+                });
+                slotRow.appendChild(btn);
+            });
+        }
+
+        async function chooseDay(day) {
+            if (closed || saving || !loaded || day.isPast) return;
+            const existing = existingFor(day);
+            const slotLabel = PLAN_SLOT_LABELS[slotKey].toLowerCase();
+            const when = day.dayName + ' ' + day.dateLabel;
+            if (existing.toLowerCase() === name.toLowerCase()) {
+                showPlannerToast(name + ' is already ' + slotLabel + ' on ' + when, 'info');
+                closeSheet();
+                return;
+            }
+            saving = true;
+            sheet.classList.add('is-busy');
+            status.textContent = 'Saving…';
+            paintDays();
+            try {
+                const res = await fetch('/api/meal_planner/slot', {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ date: day.date, meal: slotKey, value: name })
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok || !data.success) throw new Error(data.error || 'Could not plan that meal');
+                if (!plans[day.date]) plans[day.date] = { breakfast: '', lunch: '', dinner: '' };
+                plans[day.date][slotKey] = name;
+                applySlotToGrid(day.date, slotKey, name);
+                window.renderShoppingList?.();
+                const msg = existing
+                    ? name + ' replaced ' + existing + ' · ' + when + ' ' + slotLabel
+                    : name + ' added · ' + when + ' ' + slotLabel;
+                showPlannerToast(msg, 'success');
+                closeSheet();
+            } catch (err) {
+                saving = false;
+                sheet.classList.remove('is-busy');
+                status.textContent = err.message || 'Could not plan that meal';
+                if (!closed) paintDays();
+                showPlannerToast(err.message || 'Could not plan that meal', 'error');
+            }
+        }
+
+        closeBtn.addEventListener('click', closeSheet);
+        backdrop.addEventListener('click', (e) => { if (e.target === backdrop) closeSheet(); });
+        document.addEventListener('keydown', onKey);
+        paintSlots();
+        paintDays();
+        document.body.appendChild(backdrop);
+        closeBtn.focus();
+
+        loadPickerPlans(weeks).then(loadedPlans => {
+            if (closed) return;
+            plans = loadedPlans;
+            loaded = true;
+            status.textContent = '';
+            paintDays();
+        }).catch(err => {
+            if (closed) return;
+            status.textContent = err.message || 'Could not load the meal plan';
+            showPlannerToast(status.textContent, 'error');
+        });
+    }
+
+    window.addMealToPlanner = openPlanMealPicker;
 })();
 </script>
 
@@ -5008,7 +5270,10 @@ function deleteReward(rewardId) {
 
     function getPlannedMeals() {
         const map = {};
-        document.querySelectorAll('.meal-slot').forEach(slot => {
+        const slots = typeof window.readPlannerSlots === 'function'
+            ? window.readPlannerSlots()
+            : document.querySelectorAll('.meal-slot');
+        slots.forEach(slot => {
             const val = (slot.querySelector('.meal-input')?.value || '').trim();
             if (!val) return;
             const k = val.toLowerCase();
@@ -6141,11 +6406,11 @@ function deleteReward(rewardId) {
                 + (isPlanned ? ' meal-card-btn--planned' : '');
             planBtn.innerHTML = `<i class="fas ${isPlanned ? 'fa-calendar-check' : 'fa-calendar-plus'}" aria-hidden="true"></i><span>Plan meal</span>`;
             planBtn.title = isPlanned
-                ? 'Already on this week\'s meal plan — tap to add another day'
-                : 'Add to this week\'s meal planner';
+                ? 'Choose another day this week or next'
+                : 'Choose a day this week or next';
             planBtn.setAttribute('aria-label', isPlanned
-                ? `Plan meal. ${displayName} is already on this week's meal plan. Tap to add another day.`
-                : `Plan meal. Add ${displayName} to this week's meal planner.`);
+                ? `Plan meal. ${displayName} is already on the open week. Choose another day.`
+                : `Plan meal. Choose when to add ${displayName}.`);
             planBtn.addEventListener('click', () => window.addMealToPlanner?.(displayName));
             actions.appendChild(planBtn);
 
