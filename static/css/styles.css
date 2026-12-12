@@ -1964,13 +1964,33 @@ body.nav-measuring .org-list-wrap {
     background: rgba(15,23,42,0.025);
 }
 [data-theme="light"] .meal-vote-btn {
-    background: rgba(15,23,42,0.05);
-    border-color: rgba(15,23,42,0.12);
+    background: transparent;
+    border-color: transparent;
     color: rgba(15,23,42,0.55);
+    box-shadow: none;
 }
-[data-theme="light"] .meal-vote-btn:hover {
-    background: rgba(15,23,42,0.09);
-    color: rgba(15,23,42,0.8);
+[data-theme="light"] .meal-vote-btn:hover,
+[data-theme="light"] .meal-vote-btn:focus {
+    background: rgba(15,23,42,0.06);
+    color: rgba(15,23,42,0.85);
+    box-shadow: none;
+    transform: none;
+}
+[data-theme="light"] .meal-vote-btn--like,
+[data-theme="light"] .meal-vote-btn--like:hover,
+[data-theme="light"] .meal-vote-btn--like:focus {
+    background: rgba(22,163,74,0.12);
+    color: #15803d;
+    box-shadow: none;
+    transform: none;
+}
+[data-theme="light"] .meal-vote-btn--dislike,
+[data-theme="light"] .meal-vote-btn--dislike:hover,
+[data-theme="light"] .meal-vote-btn--dislike:focus {
+    background: rgba(220,38,38,0.1);
+    color: #b91c1c;
+    box-shadow: none;
+    transform: none;
 }
 [data-theme="light"] .meal-comments-toggle {
     color: rgba(15,23,42,0.55);
@@ -6506,36 +6526,74 @@ label,
 .meal-card-votes {
     display: flex;
     align-items: center;
-    gap: 6px;
-    margin-bottom: 6px;
+    gap: 2px;
+    margin: 0;
 }
 .meal-vote-btn {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    border: 1px solid rgba(255,255,255,0.12);
-    background: rgba(255,255,255,0.05);
-    color: rgba(255,255,255,0.55);
-    border-radius: 999px;
-    padding: 4px 9px;
-    font-size: 0.75rem;
-    cursor: pointer;
+    justify-content: center;
+    gap: 3px;
+    box-sizing: border-box;
+    flex: 0 0 auto;
+    width: auto;
+    min-width: 32px;
+    height: 32px;
+    min-height: 32px;
+    max-height: 32px;
+    margin: 0;
+    padding: 0 6px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    box-shadow: none;
+    color: rgba(255,255,255,0.62);
+    font-size: 0.68rem;
+    font-weight: 600;
+    letter-spacing: 0;
     line-height: 1;
-    transition: background 0.15s, color 0.15s, border-color 0.15s;
+    cursor: pointer;
+    transform: none;
 }
-.meal-vote-btn:hover {
-    background: rgba(255,255,255,0.1);
+.meal-vote-btn i {
+    font-size: 0.7rem;
+    width: auto;
+    margin: 0;
+    line-height: 1;
+}
+.meal-vote-btn:hover,
+.meal-vote-btn:focus {
+    background: rgba(255,255,255,0.08);
     color: #fff;
+    box-shadow: none;
+    transform: none;
 }
 .meal-vote-btn--like {
-    background: rgba(34,197,94,0.16);
-    border-color: rgba(34,197,94,0.35);
+    background: rgba(34,197,94,0.14);
+    color: #86efac;
+}
+.meal-vote-btn--like:hover,
+.meal-vote-btn--like:focus {
+    background: rgba(34,197,94,0.22);
     color: #86efac;
 }
 .meal-vote-btn--dislike {
-    background: rgba(248,113,113,0.16);
-    border-color: rgba(248,113,113,0.35);
+    background: rgba(248,113,113,0.14);
     color: #fca5a5;
+}
+.meal-vote-btn--dislike:hover,
+.meal-vote-btn--dislike:focus {
+    background: rgba(248,113,113,0.22);
+    color: #fca5a5;
+}
+@media (min-width: 600px) and (max-width: 1024px) {
+    .meal-vote-btn {
+        font-size: 0.68rem;
+        padding: 0 6px;
+        min-height: 32px;
+        height: 32px;
+        margin: 0;
+    }
 }
 .meal-comments-toggle,
 .meal-ingredients-toggle {

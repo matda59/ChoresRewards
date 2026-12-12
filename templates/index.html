@@ -7008,7 +7008,7 @@ function deleteReward(rewardId) {
                             <span class="chore-points-badge" style="position:absolute;top:6px;left:6px;margin-left:0;" title="{% if reward_system == 'tech_time' %}Minutes for this chore{% else %}Points for this chore{% endif %}">
                                 {% if reward_system == 'tech_time' %}
                                     <i class="fas fa-clock" style="color:#38bdf8; margin-right:4px;"></i>
-                                    <span class="chore-points-value">{{ chore.points|as_minutes }}m</span>
+                                    <span class="chore-points-value">{{ chore|chore_minutes }}m</span>
                                 {% elif reward_system == 'cash' %}
                                     <i class="fas fa-money-bill-wave" style="color:#4ade80; margin-right:4px;"></i>
                                     <span class="chore-points-value">${{ '%.2f' % chore.points }}</span>
@@ -7106,7 +7106,7 @@ function deleteReward(rewardId) {
                                     <span class="chore-points-badge" title="{% if reward_system == 'tech_time' %}Minutes for this chore{% else %}Points for this chore{% endif %}">
                                         {% if reward_system == 'tech_time' %}
                                             <i class="fas fa-clock" style="color:#38bdf8;"></i>
-                                            <span class="chore-points-value">{{ chore.points|as_minutes }}m</span>
+                                            <span class="chore-points-value">{{ chore|chore_minutes }}m</span>
                                         {% elif reward_system == 'cash' %}
                                             <i class="fas fa-money-bill-wave"></i>
                                             <span class="chore-points-value">${{ '%.2f' % chore.points }}</span>
@@ -8688,7 +8688,9 @@ function openEarnMore(personId) {
     const subtitle = document.getElementById('earn-more-subtitle');
     const column = document.querySelector(`.column[data-person-id="${personId}"]`);
     const name = column?.getAttribute('data-person') || 'you';
-    const isCash = (window.REWARD_SYSTEM || 'points') === 'cash';
+    const rewardSystem = window.REWARD_SYSTEM || 'points';
+    const isCash = rewardSystem === 'cash';
+    const isTech = rewardSystem === 'tech_time';
     if (subtitle) subtitle.textContent = `Extra jobs for ${name}, matched to their age.`;
     if (grid) grid.innerHTML = '';
     if (!extras.length) {
@@ -8703,7 +8705,11 @@ function openEarnMore(personId) {
         btn.type = 'button';
         btn.className = 'earn-more-choice' + (claimed ? ' is-claimed' : '');
         btn.disabled = !!claimed;
-        const value = isCash ? `$${Number(extra.points).toFixed(2)}` : `${extra.points} pts`;
+        const screenMinutes = Number(extra.screen_minutes);
+        const minuteLabel = Number.isFinite(screenMinutes) ? screenMinutes : Number(extra.points);
+        const value = isCash
+            ? `$${Number(extra.points).toFixed(2)}`
+            : (isTech ? `${minuteLabel} min` : `${extra.points} pts`);
         btn.innerHTML = `<span class="earn-more-choice-icon">${extra.icon || '✅'}</span>`
             + `<span class="earn-more-choice-title">${_escapeHtml(extra.title)}</span>`
             + `<span class="earn-more-choice-meta">Age ${extra.min_age}+ · ${value}</span>`;
@@ -8741,6 +8747,7 @@ function claimExtraChore(personId, extra) {
             title: data.title,
             assigned_to: data.assigned_to,
             points: data.points,
+            screen_minutes: data.screen_minutes,
             icon: data.icon,
             is_daily: false,
             is_extra: true,

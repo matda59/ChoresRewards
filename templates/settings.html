@@ -602,7 +602,7 @@
                                         <span class="chore-title">{{ chore.title }}</span>
                                         <div class="chore-card-meta">
                                             <span class="chore-meta-chip chip-person chore-assigned-to">{{ chore.assigned_to }}</span>
-                                            <span class="chore-meta-chip chip-points">{% if reward_system == 'tech_time' %}<i class="fas fa-clock" style="font-size:0.7em;"></i>&nbsp;<span class="chore-points">{{ chore.points|as_minutes }}</span>m{% else %}<i class="fas fa-star" style="font-size:0.7em;"></i>&nbsp;<span class="chore-points">{{ chore.points }}</span>{% endif %}</span>
+                                            <span class="chore-meta-chip chip-points">{% if reward_system == 'tech_time' %}<i class="fas fa-clock" style="font-size:0.7em;"></i>&nbsp;<span class="chore-points">{{ chore|chore_minutes }}</span>m{% else %}<i class="fas fa-star" style="font-size:0.7em;"></i>&nbsp;<span class="chore-points">{{ chore.points }}</span>{% endif %}</span>
                                             <span class="chore-meta-chip {% if chore.is_daily %}chip-daily{% else %}chip-oneoff{% endif %}">{% if chore.is_daily %}<i class="fas fa-sync-alt" style="font-size:0.7em;"></i>&nbsp;Daily{% else %}<i class="fas fa-bolt" style="font-size:0.7em;"></i>&nbsp;One-off{% endif %}</span>
                                             {% if chore.completed %}<span class="chore-meta-chip chip-done"><i class="fas fa-check" style="font-size:0.7em;"></i>&nbsp;Done</span>{% endif %}
                                             <span class="chore-meta-chip chip-days chore-days">{% if chore.days_of_week %}{% set days = chore.days_of_week.split(',') if chore.days_of_week is string else chore.days_of_week %}{% set short_days = days|map('trim')|map('lower')|list %}{% for d in short_days %}{% if not loop.first %}, {% endif %}{% if d == 'monday' %}Mon{% elif d == 'tuesday' %}Tue{% elif d == 'wednesday' %}Wed{% elif d == 'thursday' %}Thu{% elif d == 'friday' %}Fri{% elif d == 'saturday' %}Sat{% elif d == 'sunday' %}Sun{% else %}{{ d }}{% endif %}{% endfor %}{% else %}{% if chore.is_daily %}Daily{% else %}-{% endif %}{% endif %}</span>
@@ -1520,7 +1520,7 @@
                     if (row) {
                         row.querySelector('.chore-title').textContent = title;
                         row.querySelector('.chore-assigned-to').textContent = assignedTo;
-                        row.querySelector('.chore-points').textContent = points;
+                        row.querySelector('.chore-points').textContent = (result.points !== undefined && result.points !== null) ? result.points : points;
                         row.dataset.choreIcon = icon;
                         const stillDaily = result.is_daily !== undefined ? !!result.is_daily : repeats;
                         row.dataset.daily = stillDaily ? 'true' : 'false';

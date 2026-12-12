@@ -131,11 +131,12 @@ if quiz_path not in sys.path:
     sys.path.append(os.path.dirname(__file__))
 from quiz_questions import quiz_questions
 
-from routes import filename_has_executable_extension, routes_bp
-from models import format_tech_minutes, minutes_from_points
+from routes import filename_has_executable_extension, raise_extra_chore_screen_time, routes_bp
+from models import format_tech_minutes, minutes_from_points, tech_minutes_for_chore
 
 app.jinja_env.filters['tech_time'] = format_tech_minutes
 app.jinja_env.filters['as_minutes'] = minutes_from_points
+app.jinja_env.filters['chore_minutes'] = tech_minutes_for_chore
 
 
 # Register the Blueprint
@@ -239,6 +240,11 @@ with app.app_context():
         if 'extra_id' not in chore_cols:
             db.session.execute(text('ALTER TABLE chore ADD COLUMN extra_id VARCHAR(32)'))
             db.session.commit()
+
+    # Extra chores used to store a 1–5 effort score in the points column.
+    # Tech Time treated that as minutes. Raise those rows to 10–20 minutes.
+    # Points, cash, and regular chores are not rewritten.
+    raise_extra_chore_screen_time()
 
     # Tech time keeps a ledger table (tech_time_entry). create_all() above
     # creates it on an existing database and does not rewrite person.points

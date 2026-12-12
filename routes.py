@@ -15,8 +15,9 @@ from extensions import db
 from models import (
     Person, Chore, Reward, ActivityLog, log_activity, AppSetting,
     PersonStreak, PersonBadge, BADGE_DEFINITIONS, TechTimeEntry,
-    current_tech_week_start, format_tech_minutes, minutes_from_points,
-    tech_time_balance, tech_time_balances, week_start_for_instant,
+    current_tech_week_start, extra_chore_screen_minutes, format_tech_minutes,
+    minutes_from_points, tech_minutes_for_chore, tech_time_balance,
+    tech_time_balances, week_start_for_instant,
 )
 from flask import session, redirect, url_for
 from flask import session
@@ -211,20 +212,109 @@ def _seed_extra_chores():
     return seeded
 
 
+def _save_extra_chores(extras):
+    stored = []
+    for extra in extras if isinstance(extras, list) else []:
+        if not isinstance(extra, dict):
+            continue
+        stored.append({key: extra[key] for key in (
+            'id', 'title', 'points', 'min_age', 'max_age', 'icon', 'enabled', 'sort_order',
+        ) if key in extra})
+    AppSetting.set('extra_chores_json', _json.dumps(stored))
+
+
+def _screen_minutes_replacement(points):
+    """New stored minutes when this extra still pays under 10, else None."""
+    if minutes_from_points(points) >= 10:
+        return None
+    updated = extra_chore_screen_minutes(points)
+    try:
+        if Decimal(str(0 if points is None else points)) == Decimal(updated):
+            return None
+    except (InvalidOperation, ValueError, TypeError):
+        pass
+    return updated
+
+
+def _raise_catalog_screen_time(extras):
+    """In Tech Time, store 10–20 minutes on catalog extras still under 10.
+
+    Points and cash keep the effort score. Returns True when a row changed.
+    """
+    if AppSetting.get_reward_system() != 'tech_time':
+        return False
+    changed = False
+    for extra in extras:
+        updated = _screen_minutes_replacement(extra.get('points'))
+        if updated is None:
+            continue
+        extra['points'] = updated
+        changed = True
+    return changed
+
+
+def _publish_extra_chores(extras, save=False):
+    if _raise_catalog_screen_time(extras):
+        save = True
+    if save:
+        _save_extra_chores(extras)
+    published = []
+    for extra in extras:
+        item = dict(extra)
+        item['screen_minutes'] = extra_chore_screen_minutes(item.get('points'))
+        published.append(item)
+    return published
+
+
+def raise_extra_chore_screen_time():
+    """Raise stored screen time on extra chores that still pay under 10 minutes.
+
+    Idempotent. Runs only while the household uses Tech Time, so points, cash,
+    and regular chores stay as they are. Already-awarded ledger rows are left
+    alone. Safe to call on every startup and again after switching to Tech Time.
+    """
+    if AppSetting.get_reward_system() != 'tech_time':
+        return 0
+    changed = 0
+    for chore in Chore.query.filter(Chore.is_extra.is_(True)).all():
+        updated = _screen_minutes_replacement(chore.points)
+        if updated is None:
+            continue
+        chore.points = updated
+        changed += 1
+    raw = AppSetting.get('extra_chores_json', '')
+    if raw:
+        try:
+            data = _json.loads(raw)
+        except Exception:
+            data = None
+        if isinstance(data, list) and data:
+            extras = []
+            seen = set()
+            for index, item in enumerate(data):
+                extra = _normalise_extra_chore(item, sort_order=index)
+                if not extra or extra['id'] in seen:
+                    continue
+                seen.add(extra['id'])
+                extras.append(extra)
+            if _raise_catalog_screen_time(extras):
+                _save_extra_chores(extras)
+                changed += 1
+    if changed:
+        db.session.commit()
+    return changed
+
+
 def _get_extra_chores():
     raw = AppSetting.get('extra_chores_json', '')
     if not raw:
-        extras = _seed_extra_chores()
-        _save_extra_chores(extras)
-        return extras
+        return _publish_extra_chores(_seed_extra_chores(), save=True)
     try:
         data = _json.loads(raw)
     except Exception:
         data = []
     if not isinstance(data, list) or not data:
-        extras = _seed_extra_chores()
-        _save_extra_chores(extras)
-        return extras
+        return _publish_extra_chores(_seed_extra_chores(), save=True)
     cleaned = []
     seen = set()
     for index, item in enumerate(data):
@@ -234,11 +324,7 @@ def _get_extra_chores():
         seen.add(extra['id'])
         cleaned.append(extra)
     cleaned.sort(key=lambda e: (e.get('sort_order', 0), e['title'].lower()))
-    return cleaned
-
-
-def _save_extra_chores(extras):
-    AppSetting.set('extra_chores_json', _json.dumps(extras if isinstance(extras, list) else []))
+    return _publish_extra_chores(cleaned)
 
 
 def _person_age_value(person):
@@ -1383,6 +1469,7 @@ def settings_extras():
                     cleaned.append(extra)
                 if not cleaned:
                     raise ValueError('Add at least one extra chore')
+                _raise_catalog_screen_time(cleaned)
                 _save_extra_chores(cleaned)
                 log_activity('settings_updated', f'Extra chore catalog updated ({len(cleaned)} items)')
                 success = f'Saved {len(cleaned)} extra chore(s).'
@@ -1452,11 +1539,16 @@ def api_extra_chores_claim():
         if len(open_extras) >= 3:
             return jsonify({'success': False, 'error': 'Finish an extra first — max 3 at a time'}), 400
 
+        reward_system = AppSetting.get_reward_system()
+        stored_points = extra['points']
+        screen_minutes = extra_chore_screen_minutes(extra['points'])
+        if reward_system == 'tech_time':
+            stored_points = screen_minutes
         new_chore = Chore(
             title=extra['title'],
             assigned_to=person.name,
             assigned_to_id=person.id,
-            points=extra['points'],
+            points=stored_points,
             is_daily=False,
             completed=False,
             date_completed=None,
@@ -1469,16 +1561,21 @@ def api_extra_chores_claim():
         )
         db.session.add(new_chore)
         db.session.commit()
+        if reward_system == 'tech_time':
+            worth = f"{stored_points} minutes"
+        else:
+            worth = str(stored_points)
         log_activity(
             'chore_added',
-            f"Extra chore '{extra['title']}' worth {extra['points']} was claimed by {person.name}",
+            f"Extra chore '{extra['title']}' worth {worth} was claimed by {person.name}",
             user_name=person.name,
         )
         return jsonify({
             'success': True,
             'chore_id': new_chore.id,
             'title': extra['title'],
-            'points': extra['points'],
+            'points': stored_points,
+            'screen_minutes': screen_minutes,
             'icon': extra.get('icon') or '',
             'assigned_to': person.name,
             'person_id': person.id,
@@ -2165,6 +2262,8 @@ def edit_chore():
         # Update assigned_to_id based on assigned_to name
         person = Person.query.filter_by(name=assigned_to).first()
         chore.assigned_to_id = person.id if person else None
+        if chore.is_extra and AppSetting.get_reward_system() == 'tech_time':
+            points = float(extra_chore_screen_minutes(points))
         chore.points = points
         icon = data.get('icon', None)
         if icon is not None:
@@ -2196,6 +2295,7 @@ def edit_chore():
             'success': True,
             'is_daily': bool(chore.is_daily),
             'days_of_week': chore.days_of_week or '',
+            'points': chore.points,
         })
     except Exception as e:
         db.session.rollback()
@@ -3455,6 +3555,8 @@ def setup_wizard():
         if reward_system not in ('points', 'cash', 'tech_time'):
             reward_system = 'points'
         AppSetting.set_reward_system(reward_system)
+        if reward_system == 'tech_time':
+            raise_extra_chore_screen_time()
         AppSetting.set('bonus_mode', bonus_mode)
         AppSetting.set('bonus_static', bonus_static)
         AppSetting.set('bonus_min', bonus_min)
@@ -3765,7 +3867,7 @@ def complete_chore():
                 if reward_system == 'tech_time':
                     # Minutes live in the weekly ledger. person.points stays put
                     # so switching back to points or cash restores that balance.
-                    minutes_awarded = minutes_from_points(chore.points)
+                    minutes_awarded = tech_minutes_for_chore(chore)
                     if minutes_awarded:
                         db.session.add(TechTimeEntry(
                             person_id=person.id,
@@ -4911,6 +5013,8 @@ def settings():
             new_system = request.form.get('reward_system')
             try:
                 AppSetting.set_reward_system(new_system)
+                if new_system == 'tech_time':
+                    raise_extra_chore_screen_time()
                 db.session.commit()
                 return redirect(url_for('routes.index'))
             except Exception as e:

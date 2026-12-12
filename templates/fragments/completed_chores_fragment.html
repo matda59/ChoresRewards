@@ -10,7 +10,7 @@
             <span class="chore-points-badge" title="{% if reward_system == 'tech_time' %}Minutes for this chore{% else %}Points for this chore{% endif %}">
                 {% if reward_system == 'tech_time' %}
                     <i class="fas fa-clock" style="color:#38bdf8;"></i>
-                    <span class="chore-points-value">{{ chore.points|as_minutes }}m</span>
+                    <span class="chore-points-value">{{ chore|chore_minutes }}m</span>
                 {% elif reward_system == 'cash' %}
                     <i class="fas fa-money-bill-wave"></i>
                     <span class="chore-points-value">${{ '%.2f' % chore.points }}</span>
