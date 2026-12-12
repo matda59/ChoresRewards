@@ -3676,6 +3676,42 @@ def _completion_instant_utc(chore):
     return completed.astimezone(timezone.utc)
 
 
+def _chore_counts_toward_today(chore, today):
+    """True when this chore is part of today's list, the list the quiz waits on.
+
+    A one-off due on a later day stays on the board but is not today's work.
+    An extra job is optional. A repeating chore scheduled for another weekday
+    is not today's work either. Overdue chores still count.
+    """
+    if chore is None or chore.deleted or chore.is_extra:
+        return False
+    if chore.due_date and chore.due_date > today:
+        return False
+    raw_days = (chore.days_of_week or '').strip()
+    if raw_days:
+        today_name = today.strftime('%A').lower()
+        days = [part.strip().lower() for part in raw_days.split(',') if part.strip()]
+        if today_name not in days:
+            return False
+    return True
+
+
+def _quiz_ready_after_completion(person, chore, today=None):
+    """True when finishing this chore clears the last chore that counts for today."""
+    if person is None or chore is None:
+        return False
+    if today is None:
+        today = _family_today()
+    if not _chore_counts_toward_today(chore, today):
+        return False
+    still_open = Chore.query.filter(
+        Chore.assigned_to_id == person.id,
+        Chore.completed == False,
+        Chore.deleted == False,
+    ).all()
+    return not any(_chore_counts_toward_today(other, today) for other in still_open)
+
+
 def _person_for_assignment(assigned_to_id, assigned_to):
     """Resolve the family member a chore or reward is assigned to.
 
@@ -3835,6 +3871,7 @@ def complete_chore():
             'overdue': overdue,
             'new_badges': new_badges,
             'current_streak': current_streak,
+            'all_done_today': _quiz_ready_after_completion(person, chore),
         })
 
     except Exception as e:

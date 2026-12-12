@@ -9,7 +9,24 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
     var DISMISS_MS = 8000;
 
-    function dayKey(date) {
+    function dayKey(date, timeZone) {
+        if (timeZone) {
+            try {
+                var parts = new Intl.DateTimeFormat('en-CA', {
+                    timeZone: timeZone,
+                    year: 'numeric',
+                    month: '2-digit',
+                    day: '2-digit'
+                }).formatToParts(date);
+                var map = {};
+                parts.forEach(function (part) { map[part.type] = part.value; });
+                if (map.year && map.month && map.day) {
+                    return map.year + '-' + map.month + '-' + map.day;
+                }
+            } catch (err) {
+                /* unknown zone: use the device calendar day */
+            }
+        }
         var y = date.getFullYear();
         var m = String(date.getMonth() + 1).padStart(2, '0');
         var d = String(date.getDate()).padStart(2, '0');
@@ -45,6 +62,20 @@
         }
     }
 
+    function shouldOfferDailyQuiz(state) {
+        if (!state || state.wasExtra) return false;
+        if (state.allDoneToday !== true) return false;
+        if (state.alreadyCelebrated) return false;
+        return true;
+    }
+
+    // The brain/body choice and the quiz itself must stay up until the person
+    // answers, skips, or presses Continue. An 8 second timer used to close
+    // that step before the quiz could start.
+    function bonusStepHoldsCelebration(choiceDisplay, bodyDisplay, quizOpen) {
+        return choiceDisplay === 'flex' || bodyDisplay === 'flex' || !!quizOpen;
+    }
+
     function clickShouldDismiss(target) {
         var node = target;
         while (node) {
@@ -64,6 +95,8 @@
         storageKey: storageKey,
         alreadyCelebrated: alreadyCelebrated,
         rememberCelebrated: rememberCelebrated,
+        shouldOfferDailyQuiz: shouldOfferDailyQuiz,
+        bonusStepHoldsCelebration: bonusStepHoldsCelebration,
         clickShouldDismiss: clickShouldDismiss
     };
 });
