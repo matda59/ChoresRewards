@@ -423,6 +423,45 @@ def minutes_from_points(value):
     return int(amount.quantize(Decimal('1'), rounding=ROUND_HALF_UP))
 
 
+def extra_chore_screen_minutes(value):
+    """Screen minutes for an optional extra chore.
+
+    Extra chores store an effort score in the shared points column. The built-in
+    list uses 1, 2, 3, and 5. Tech Time used to copy that number straight into
+    minutes, so the easiest extras paid one minute.
+
+    Those effort scores now scale from 10 to 20 minutes:
+
+        1 → 10, 2 → 13, 3 → 15, 4 → 18, 5 → 20
+
+    A missing, zero, or nonsense value defaults to 15. A value that is already
+    at least 10 minutes is kept, including amounts above 20. Counts from 6 to 9
+    were short minute amounts rather than the old point scale, and rise only to
+    the 10-minute floor.
+    """
+    whole = minutes_from_points(value)
+    if whole <= 0:
+        return 15
+    if whole >= 10:
+        return whole
+    if whole <= 5:
+        mapped = Decimal(10) + (Decimal(whole) - Decimal(1)) * Decimal('2.5')
+        return int(mapped.quantize(Decimal('1'), rounding=ROUND_HALF_UP))
+    return 10
+
+
+def tech_minutes_for_chore(chore):
+    """Minutes awarded and shown for one chore in Tech Time.
+
+    Regular chores still convert points one-to-one. Extra chores use the
+    10–20 minute scale.
+    """
+    points = getattr(chore, 'points', None)
+    if getattr(chore, 'is_extra', False):
+        return extra_chore_screen_minutes(points)
+    return minutes_from_points(points)
+
+
 def format_tech_minutes(minutes):
     """``130`` becomes ``2h 10m``. Zero is ``0m``. A negative balance keeps the sign."""
     try:
