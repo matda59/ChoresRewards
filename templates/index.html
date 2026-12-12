@@ -5158,6 +5158,7 @@ function deleteReward(rewardId) {
     <div class="shopping-ingredients-library" id="shopping-ingredients-library"></div>
 </section>
 
+<script src="{{ url_for('static', filename='js/shopping_run_logic.js') }}?v=20261212a"></script>
 <script>
 (() => {
     let mealIngredients = {{ meal_ingredients | tojson }};
@@ -5177,6 +5178,33 @@ function deleteReward(rewardId) {
     // Expose for use by meal planner script
     window.mealImages = mealImages;
     window.mealIngredients = mealIngredients;
+
+    // The shopping list is parked off-document while the meal library is open.
+    // document.getElementById cannot see a parked section, so Add to shopping
+    // would update memory and leave the shopping run looking unchanged.
+    const shoppingListSection = document.getElementById('shopping-list-section');
+
+    function shoppingNode(id) {
+        const found = window.ShoppingRunLogic && shoppingListSection
+            ? window.ShoppingRunLogic.findSectionNode(shoppingListSection, id)
+            : null;
+        return found || document.getElementById(id);
+    }
+
+    function mealIsActive(mealKey) {
+        const logic = window.ShoppingRunLogic;
+        if (!logic) return shoppingActive.includes(mealKey);
+        return logic.mealIsOnRun(mealKey, shoppingActive, {});
+    }
+
+    function dropMealKey(list, mealKey) {
+        const logic = window.ShoppingRunLogic;
+        const wanted = logic ? logic.normName(mealKey) : mealKey;
+        return (Array.isArray(list) ? list : []).filter(key => {
+            const id = logic ? logic.normName(key) : key;
+            return id !== wanted;
+        });
+    }
 
     const STORE_COLORS = ['#f59e0b', '#22c55e', '#60a5fa', '#a78bfa', '#f97316', '#ec4899'];
 
@@ -5283,35 +5311,55 @@ function deleteReward(rewardId) {
     }
 
     function uncheckMealIngredients(mealKey) {
-        const prefix = `meal::${mealKey}::`;
+        const logic = window.ShoppingRunLogic;
+        const key = logic ? logic.canonicalMealKey(mealKey, mealIngredients) : mealKey;
+        const prefixes = [`meal::${key}::`];
+        if (key !== mealKey) prefixes.push(`meal::${mealKey}::`);
         Object.keys(shoppingChecked).forEach(k => {
-            if (k.startsWith(prefix)) shoppingChecked[k] = false;
+            if (prefixes.some(prefix => k.startsWith(prefix))) shoppingChecked[k] = false;
         });
-        (mealIngredients[mealKey] || []).forEach(ing => {
-            shoppingChecked[`${prefix}${ing.name.toLowerCase()}`] = false;
+        const rows = mealIngredients[key] || mealIngredients[mealKey] || [];
+        rows.forEach(ing => {
+            shoppingChecked[`meal::${key}::${String(ing.name || '').toLowerCase()}`] = false;
         });
     }
 
     function addMealToShoppingRun(mealKey) {
-        if (!shoppingActive.includes(mealKey)) shoppingActive.push(mealKey);
-        Object.keys(shoppingHidden).forEach(sid => {
-            shoppingHidden[sid] = shoppingHidden[sid].filter(k => k !== mealKey);
-        });
-        uncheckMealIngredients(mealKey);
+        const logic = window.ShoppingRunLogic;
+        if (logic) {
+            shoppingActive = logic.activateMeal(shoppingActive, mealKey, mealIngredients);
+            shoppingHidden = logic.unhideMeal(shoppingHidden, mealKey);
+            uncheckMealIngredients(logic.canonicalMealKey(mealKey, mealIngredients));
+        } else if (!shoppingActive.includes(mealKey)) {
+            shoppingActive.push(mealKey);
+            Object.keys(shoppingHidden).forEach(sid => {
+                shoppingHidden[sid] = shoppingHidden[sid].filter(k => k !== mealKey);
+            });
+            uncheckMealIngredients(mealKey);
+        }
         renderIngredientsLibrary();
         renderShoppingList();
-        debouncedSave();
+        saveShoppingListNow();
     }
 
     let saveCheckedTimer = null;
+    function postShoppingList() {
+        fetch('/api/shopping_list', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ checked: shoppingChecked, general: shoppingGeneral, hidden: shoppingHidden, active: shoppingActive, meal_order: shoppingMealOrder, archived: shoppingArchived })
+        }).catch(() => {});
+    }
+    function saveShoppingListNow() {
+        clearTimeout(saveCheckedTimer);
+        saveCheckedTimer = null;
+        postShoppingList();
+    }
     function debouncedSave() {
         clearTimeout(saveCheckedTimer);
         saveCheckedTimer = setTimeout(() => {
-            fetch('/api/shopping_list', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ checked: shoppingChecked, general: shoppingGeneral, hidden: shoppingHidden, active: shoppingActive, meal_order: shoppingMealOrder, archived: shoppingArchived })
-            }).catch(() => {});
+            saveCheckedTimer = null;
+            postShoppingList();
         }, 900);
     }
 
@@ -5556,19 +5604,26 @@ function deleteReward(rewardId) {
         const planned = getPlannedMeals();
         const hiddenForStore = shoppingHidden[storeId] || [];
         let unchecked = 0;
+        const planLabel = (mealKey) => window.ShoppingRunLogic
+            ? window.ShoppingRunLogic.plannedLabel(planned, mealKey)
+            : (planned[mealKey] || '');
 
-        const mealEntries = Object.entries(mealIngredients).filter(
-            ([mealKey, items]) => items.some(i => i.store === storeId) &&
-                (shoppingActive.includes(mealKey) || !!planned[mealKey]) &&
-                !hiddenForStore.includes(mealKey)
-        );
+        const logic = window.ShoppingRunLogic;
+        const mealEntries = logic
+            ? logic.mealsForStore(mealIngredients, shoppingActive, planned, hiddenForStore, storeId)
+                .map(entry => [entry.mealKey, entry.items])
+            : Object.entries(mealIngredients).filter(
+                ([mealKey, items]) => Array.isArray(items) && items.some(i => i && i.store === storeId) &&
+                    (shoppingActive.includes(mealKey) || !!planned[mealKey]) &&
+                    !hiddenForStore.includes(mealKey)
+            ).map(([mealKey, items]) => [mealKey, items.filter(i => i && i.store === storeId)]);
         // Sort by custom order first, then planned, then alphabetical
         mealEntries.sort(([a], [b]) => {
             const aO = shoppingMealOrder.indexOf(a), bO = shoppingMealOrder.indexOf(b);
             if (aO !== -1 && bO !== -1) return aO - bO;
             if (aO !== -1) return -1;
             if (bO !== -1) return 1;
-            const aP = !!planned[a], bP = !!planned[b];
+            const aP = !!planLabel(a), bP = !!planLabel(b);
             if (aP !== bP) return aP ? -1 : 1;
             return a.localeCompare(b);
         });
@@ -5578,11 +5633,11 @@ function deleteReward(rewardId) {
         if (mealEntries.length) {
             const grid = document.createElement('div');
             grid.className = 'shopping-meal-groups-grid';
-            mealEntries.forEach(([mealKey, allIngredients]) => {
-                const ingredients = allIngredients.filter(i => i.store === storeId);
+            mealEntries.forEach(([mealKey, ingredients]) => {
                 if (!ingredients.length) return;
-                const isPlanned = !!planned[mealKey];
-                const displayName = planned[mealKey] || mealKey;
+                const plannedName = planLabel(mealKey);
+                const isPlanned = !!plannedName;
+                const displayName = plannedName || mealKey;
                 const group = document.createElement('div');
                 group.className = 'shopping-meal-group' + (isPlanned ? ' shopping-meal-group-planned' : '');
 
@@ -5767,7 +5822,7 @@ function deleteReward(rewardId) {
         }
         container.appendChild(genDiv);
 
-        const badge = document.getElementById(`${storeId}-badge`);
+        const badge = shoppingNode(`${storeId}-badge`);
         if (badge) {
             badge.textContent = unchecked ? `${unchecked} to get` : '\u2713 All done';
             badge.className = 'shopping-store-badge' + (unchecked === 0 ? ' shopping-store-badge-done' : '');
@@ -5879,7 +5934,7 @@ function deleteReward(rewardId) {
     }
 
     function renderStoresRow() {
-        const row = document.getElementById('shopping-stores-row');
+        const row = shoppingNode('shopping-stores-row');
         if (!row) return;
         row.innerHTML = '';
         storeConfig.forEach(store => {
@@ -5898,12 +5953,12 @@ function deleteReward(rewardId) {
 
     function updateBadges() {
         storeConfig.forEach(store => {
-            const c = document.getElementById(`shopping-${store.id}-items`);
+            const c = shoppingNode(`shopping-${store.id}-items`);
             if (!c) return;
             const total = c.querySelectorAll('.shopping-checkbox').length;
             const done = c.querySelectorAll('.shopping-checkbox:checked').length;
             const left = total - done;
-            const badge = document.getElementById(`${store.id}-badge`);
+            const badge = shoppingNode(`${store.id}-badge`);
             if (badge) {
                 badge.textContent = left ? `${left} to get` : '\u2713 All done';
                 badge.className = 'shopping-store-badge' + (left === 0 && total > 0 ? ' shopping-store-badge-done' : '');
@@ -6296,8 +6351,10 @@ function deleteReward(rewardId) {
         keys.forEach(mealKey => {
             const items = mealIngredients[mealKey];
             const planned = getPlannedMeals();
-            const isActive = shoppingActive.includes(mealKey);
-            const isPlanned = !!planned[mealKey];
+            const isActive = mealIsActive(mealKey);
+            const isPlanned = !!(window.ShoppingRunLogic
+                ? window.ShoppingRunLogic.plannedLabel(planned, mealKey)
+                : planned[mealKey]);
             const imageUrl = mealImages[mealKey] || '';
             const displayName = mealKey.charAt(0).toUpperCase() + mealKey.slice(1);
             const card = document.createElement('div');
@@ -6380,10 +6437,10 @@ function deleteReward(rewardId) {
                     buttons: [
                         { text: 'Delete', color: '#ef4444', onClick: () => {
                             delete mealIngredients[mealKey]; delete mealImages[mealKey]; delete mealSocial[mealKey];
-                            shoppingActive = shoppingActive.filter(k => k !== mealKey);
+                            shoppingActive = dropMealKey(shoppingActive, mealKey);
                             openMealIngredients.delete(mealKey);
                             openMealComments.delete(mealKey);
-                            Object.keys(shoppingHidden).forEach(sid => { shoppingHidden[sid] = shoppingHidden[sid].filter(k => k !== mealKey); });
+                            Object.keys(shoppingHidden).forEach(sid => { shoppingHidden[sid] = dropMealKey(shoppingHidden[sid], mealKey); });
                             fetch('/api/meal_social/delete', {
                                 method: 'POST',
                                 headers: { 'Content-Type': 'application/json' },
@@ -6422,7 +6479,7 @@ function deleteReward(rewardId) {
                 cartBtn.innerHTML = '<i class="fas fa-cart-arrow-down" aria-hidden="true"></i><span>Remove</span>';
                 cartBtn.title = 'On this shopping run — tap to remove';
                 cartBtn.setAttribute('aria-label', `Remove ${displayName} from the shopping run`);
-                cartBtn.addEventListener('click', () => { shoppingActive = shoppingActive.filter(k => k !== mealKey); renderIngredientsLibrary(); renderShoppingList(); debouncedSave(); });
+                cartBtn.addEventListener('click', () => { shoppingActive = dropMealKey(shoppingActive, mealKey); renderIngredientsLibrary(); renderShoppingList(); saveShoppingListNow(); });
             } else {
                 cartBtn.innerHTML = '<i class="fas fa-cart-plus" aria-hidden="true"></i><span>Add to shopping</span>';
                 cartBtn.title = 'Add ingredients to the shopping run';
@@ -6551,7 +6608,7 @@ function deleteReward(rewardId) {
         if (migrateGeneralCheckedKeys()) debouncedSave();
         renderStoresRow();
         storeConfig.forEach(store => {
-            const container = document.getElementById(`shopping-${store.id}-items`);
+            const container = shoppingNode(`shopping-${store.id}-items`);
             if (container) renderStoreColumn(store.id, container);
         });
         renderIngredientsLibrary();
@@ -6561,8 +6618,8 @@ function deleteReward(rewardId) {
     window.renderShoppingList = renderShoppingList;
 
     function renderArchivedList() {
-        const list = document.getElementById('shopping-archived-list');
-        const countEl = document.getElementById('shopping-archived-count');
+        const list = shoppingNode('shopping-archived-list');
+        const countEl = shoppingNode('shopping-archived-count');
         if (!list) return;
         list.innerHTML = '';
         if (countEl) countEl.textContent = shoppingArchived.length ? shoppingArchived.length : '';
@@ -6704,6 +6761,12 @@ function deleteReward(rewardId) {
     // Re-render shopping list whenever a meal input changes
     document.getElementById('meal-planner-grid')?.addEventListener('input', renderShoppingList);
     document.getElementById('meal-planner-grid')?.addEventListener('change', renderShoppingList);
+
+    document.addEventListener('cr:viewchange', (event) => {
+        if (!event.detail || event.detail.id !== 'shopping-list-section') return;
+        if (saveCheckedTimer) saveShoppingListNow();
+        renderShoppingList();
+    });
 
     populateMealAuthorSelect();
     renderShoppingList();
