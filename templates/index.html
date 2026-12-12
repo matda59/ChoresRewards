@@ -157,6 +157,8 @@
             box-shadow: 0 0 20px rgba(255, 255, 255, 0.5);
         }
         .celebration-close {
+            position: relative;
+            z-index: 1;
             background: #ff6b6b;
             color: white;
             border: none;
@@ -326,6 +328,8 @@
     gap: 14px;
     width: 100%;
     padding: 10px 0;
+    position: relative;
+    z-index: 1;
 }
 .bonus-choice-title {
     font-size: 1.15em;
@@ -381,6 +385,8 @@
     gap: 12px;
     width: 100%;
     padding: 6px 0;
+    position: relative;
+    z-index: 1;
 }
 .challenge-emoji { font-size: 3.5em; }
 .challenge-title {
@@ -611,7 +617,7 @@ window.addEventListener('DOMContentLoaded', function() {
         </div>
 
         <button id="celebration-quiz-btn" class="celebration-close" type="button" onclick="closeCelebration()">Continue</button>
-    <script src="{{ url_for('static', filename='js/celebration.js') }}?v=20261125a"></script>
+    <script src="{{ url_for('static', filename='js/celebration.js') }}?v=20261212a"></script>
     <script>
         // Quiz questions loaded from backend Python list
         window.quiz_questions = {{ quiz_questions|tojson }};
@@ -623,7 +629,7 @@ window.addEventListener('DOMContentLoaded', function() {
         window.PERSON_EARNED_KEYS = {{ person_earned_keys | tojson }};
         window.PERSON_TOTAL_COMPLETED = {{ person_total_completed | tojson }};
     </script>
-    <script src="{{ url_for('static', filename='js/quiz.js') }}?v=20261104a"></script>
+    <script src="{{ url_for('static', filename='js/quiz.js') }}?v=20261212a"></script>
     <script src="{{ url_for('static', filename='js/organise.js') }}?v=20260915a"></script>
     <script>
     // Show quiz as part of celebration overlay
@@ -649,9 +655,22 @@ window.addEventListener('DOMContentLoaded', function() {
 
             // Every person who just finished their chores can take the brain quiz.
             pauseCelebrationAutoClose();
-            showQuizModal(personId, function(correct, skipped) {
+            showQuizModal(personId, function(correct, skipped, reason) {
                 if (!allDoneCelebrationOpen) return;
                 const btn = document.getElementById('celebration-quiz-btn');
+
+                if (reason === 'unavailable') {
+                    const message = document.getElementById('celebration-message');
+                    if (message) {
+                        message.textContent = 'Quiz questions are not available right now. You still get the regular bonus.';
+                    }
+                    btn.textContent = 'Continue (regular bonus)';
+                    btn.style.background = '#ffb347';
+                    btn.style.display = '';
+                    scheduleCelebrationAutoClose();
+                    onDone(false);
+                    return;
+                }
                 
                 // Log the quiz result
                 let result;
@@ -760,8 +779,16 @@ window.addEventListener('DOMContentLoaded', function() {
         // Show the choice screen (brain or body) instead of jumping straight to quiz
         function showBonusChoiceScreen(personId, onDone) {
             bonusChoiceOnDoneCallback = { personId, onDone };
+            // Leave the choice on screen. The countdown used to start with the
+            // celebration and close this step before anyone could pick the quiz.
+            pauseCelebrationAutoClose();
             const quizBtn = document.getElementById('celebration-quiz-btn');
-            if (quizBtn) quizBtn.style.display = '';
+            if (quizBtn) {
+                quizBtn.style.display = '';
+                quizBtn.disabled = false;
+                const base = quizBtn.getAttribute('data-base-label') || 'Continue';
+                quizBtn.textContent = base;
+            }
             const slotContainer = document.getElementById('slot-machine-container');
             if (slotContainer) slotContainer.style.display = 'none';
             const bodyScreen = document.getElementById('body-challenge-screen');
@@ -6976,7 +7003,7 @@ function deleteReward(rewardId) {
             {% if filtered_incomplete_chores %}
                 <div class="chores-list incomplete-chores-list">
                     {% for chore in filtered_incomplete_chores %}
-                        <div class="chore{% if chore.due_datetime %} has-due-date{% endif %}{% if chore.is_extra %} chore-extra{% endif %}" data-chore-id="{{ chore.id }}"{% if chore.extra_id %} data-extra-id="{{ chore.extra_id }}"{% endif %} style="margin:8px;border-radius:14px;box-shadow:0 2px 8px rgba(0,0,0,0.12); padding-right:34px; padding-top:40px;">
+                        <div class="chore{% if chore.due_datetime %} has-due-date{% endif %}{% if chore.is_extra %} chore-extra{% endif %}" data-chore-id="{{ chore.id }}" data-for-today="{% if chore.due_date and current_date and chore.due_date > current_date %}0{% else %}1{% endif %}"{% if chore.extra_id %} data-extra-id="{{ chore.extra_id }}"{% endif %} style="margin:8px;border-radius:14px;box-shadow:0 2px 8px rgba(0,0,0,0.12); padding-right:34px; padding-top:40px;">
                             <button class="btn-delete-chore-sm admin-only" onclick="confirmDeleteChore({{ chore.id }}, {{ chore.is_daily|tojson }})" aria-label="Delete chore"><i class="fas fa-times"></i></button>
                             <span class="chore-points-badge" style="position:absolute;top:6px;left:6px;margin-left:0;" title="{% if reward_system == 'tech_time' %}Minutes for this chore{% else %}Points for this chore{% endif %}">
                                 {% if reward_system == 'tech_time' %}
@@ -8523,7 +8550,13 @@ function injectNewChoreCard(resp, formData) {
         ? `<i class="fas fa-money-bill-wave" style="color:#4ade80; margin-right:4px;"></i><span class="chore-points-value">$${pointsLabel}</span>`
         : `<i class="fas fa-award" style="color:#fbbf24; margin-right:4px;"></i><span class="chore-points-value">${pointsLabel}</span>`);
 
-    const cardHtml = `<div class="chore${formData.is_extra ? ' chore-extra' : ''}" data-chore-id="${resp.chore_id}"${formData.extra_id ? ` data-extra-id="${formData.extra_id}"` : ''} style="margin:8px;border-radius:14px;box-shadow:0 2px 8px rgba(0,0,0,0.12); padding-right:34px; padding-top:40px;">
+    let forToday = '1';
+    if (formData.due_datetime_raw) {
+        const dueDay = String(formData.due_datetime_raw).slice(0, 10);
+        const todayKey = (window.Celebration && window.Celebration.dayKey(new Date(), window.APP_TIMEZONE || '')) || '';
+        if (todayKey && dueDay > todayKey) forToday = '0';
+    }
+    const cardHtml = `<div class="chore${formData.is_extra ? ' chore-extra' : ''}" data-chore-id="${resp.chore_id}" data-for-today="${forToday}"${formData.extra_id ? ` data-extra-id="${formData.extra_id}"` : ''} style="margin:8px;border-radius:14px;box-shadow:0 2px 8px rgba(0,0,0,0.12); padding-right:34px; padding-top:40px;">
         <button class="btn-delete-chore-sm" onclick="confirmDeleteChore(${resp.chore_id}, ${isDaily})" aria-label="Delete chore"><i class="fas fa-times"></i></button>
         <span class="chore-points-badge" style="position:absolute;top:6px;left:6px;margin-left:0;" title="Points for this chore">${pointsHtml}</span>
         <div class="chore-header">
@@ -8805,12 +8838,30 @@ function completeChore(choreId) {
                     const personNameElem = column ? column.querySelector('.person-name') : null;
                     const personId = personNameElem ? personNameElem.getAttribute('data-person-id') : null;
                     choreElem.remove();
-                    // Check if there are any incomplete regular chores left
+                    // The server decides "all of today's chores". A later one-off
+                    // can still be on the board and must not block the quiz.
                     if (column) {
-                        const regularLeft = column.querySelectorAll('.incomplete-chores-list .chore:not(.chore-extra)');
                         const wasExtra = choreElemClone?.classList.contains('chore-extra');
                         refreshEarnMorePrompt(column);
-                        if (regularLeft.length === 0 && personName && !wasExtra) {
+                        let allDoneToday;
+                        if (typeof data.all_done_today === 'boolean') {
+                            allDoneToday = data.all_done_today;
+                        } else {
+                            const regularLeft = column.querySelectorAll('.incomplete-chores-list .chore:not(.chore-extra):not([data-for-today="0"])');
+                            allDoneToday = regularLeft.length === 0;
+                        }
+                        const logic = window.Celebration;
+                        const day = logic ? logic.dayKey(new Date(), window.APP_TIMEZONE || '') : '';
+                        const who = logic ? logic.personKey(personId, personName) : '';
+                        const already = logic ? logic.alreadyCelebrated(window.localStorage, who, day) : false;
+                        const offer = logic
+                            ? logic.shouldOfferDailyQuiz({
+                                allDoneToday: allDoneToday,
+                                wasExtra: !!wasExtra,
+                                alreadyCelebrated: already
+                            })
+                            : (allDoneToday && !wasExtra);
+                        if (offer && personName) {
                             if (showAllDoneCelebration(personName, avatarUrl, personId)) {
                                 showCelebrationWithBonus(personName, avatarUrl, personId);
                             }
@@ -8960,7 +9011,7 @@ function updateColumnPoints(personName) {
 
 function showAllDoneCelebration(personName, avatarUrl, personId) {
     const logic = window.Celebration;
-    const day = logic ? logic.dayKey(new Date()) : '';
+    const day = logic ? logic.dayKey(new Date(), window.APP_TIMEZONE || '') : '';
     const who = logic ? logic.personKey(personId, personName) : String(personId || personName || '');
     if (logic && logic.alreadyCelebrated(window.localStorage, who, day)) {
         return false;
@@ -8980,7 +9031,9 @@ function showAllDoneCelebration(personName, avatarUrl, personId) {
         btn.setAttribute('data-base-label', 'Continue');
     }
     playCelebrationSound();
-    scheduleCelebrationAutoClose();
+    // Do not start the dismiss timer here. The bonus choice and the quiz
+    // have to stay up until the person answers, skips, or presses Continue.
+    pauseCelebrationAutoClose();
     return true;
 }
 
@@ -9191,6 +9244,16 @@ function closeCelebration() {
     overlay.dataset.dismissWired = '1';
     overlay.addEventListener('click', (event) => {
         if (overlay.style.display !== 'flex') return;
+        const choice = document.getElementById('bonus-choice-screen');
+        const body = document.getElementById('body-challenge-screen');
+        const hold = window.Celebration
+            ? window.Celebration.bonusStepHoldsCelebration(
+                choice && choice.style.display,
+                body && body.style.display,
+                !!document.getElementById('quiz-modal')
+            )
+            : false;
+        if (hold) return;
         const dismiss = window.Celebration
             ? window.Celebration.clickShouldDismiss(event.target)
             : true;

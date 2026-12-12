@@ -81,8 +81,15 @@ function showQuizModal(personId, onResult) {
         }
     }
 
+  // An age band with no questions still gets the rest of the bank.
+  // An empty bank is reported so the celebration can say so, instead of
+  // closing as if the person had skipped.
+  if (!questionsToUse.length && questionsWithIds.length) {
+    questionsToUse = questionsWithIds;
+    poolKey = 'all';
+  }
   if (!questionsToUse.length) {
-    onResult(false, true);
+    onResult(false, true, 'unavailable');
     return;
   }
     

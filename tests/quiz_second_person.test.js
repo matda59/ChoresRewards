@@ -116,4 +116,26 @@ assert.strictEqual(secondResults.length, 0, 'second person should answer the qui
 document.getElementById('quiz-choices').children[0].onclick();
 assert.strictEqual(secondResults.length, 1);
 
+window.person_ages[3] = 3;
+window.quiz_questions = [
+    {
+        question: 'What is 2 + 2?',
+        choices: ['4', '5'],
+        answer: '4',
+        difficulty: 'complex',
+        type: 'fact'
+    }
+];
+const youngResults = [];
+quiz.showQuizModal(3, (correct, skipped, reason) => youngResults.push({ correct, skipped, reason }));
+assert.strictEqual(youngResults.length, 0, 'a young child still gets a question when the easy bank is empty');
+assert.strictEqual(document.getElementById('quiz-question').textContent, 'What is 2 + 2?');
+document.getElementById('quiz-choices').children[0].onclick();
+
+window.quiz_questions = [];
+const missing = [];
+quiz.showQuizModal(3, (correct, skipped, reason) => missing.push({ correct, skipped, reason }));
+assert.deepStrictEqual(missing, [{ correct: false, skipped: true, reason: 'unavailable' }]);
+assert.strictEqual(document.getElementById('quiz-modal'), null);
+
 console.log('quiz_second_person.test.js ok');
