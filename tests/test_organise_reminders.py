@@ -138,8 +138,15 @@ def test_deleting_a_car_document_leaves_the_car():
         assert response.status_code == 200
         assert response.get_json()['success'] is True
         with app.app_context():
-            assert db.session.get(OrganiseItem, doc_id) is None
-            assert db.session.get(OrganiseItem, car_id) is not None
+            kept = db.session.get(OrganiseItem, doc_id)
+            assert kept is not None
+            assert kept.archived is True
+            car = db.session.get(OrganiseItem, car_id)
+            assert car is not None
+            assert car.archived is False
+        listed = client.get('/api/organise').get_json()
+        assert all(item['id'] != doc_id for item in listed['items'])
+        assert any(item['id'] == doc_id for item in listed['archived_items'])
     finally:
         with app.app_context():
             for item_id in (doc_id, car_id):

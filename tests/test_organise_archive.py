@@ -106,16 +106,25 @@ def test_moving_a_document_to_the_archive_leaves_the_car():
         assert moved.status_code == 200
         body = moved.get_json()
         assert body['success'] is True
-        filed = [row for row in body['archive'] if suffix in row['title']]
-        assert len(filed) == 1
-        assert filed[0]['cost'] == 700
+        hidden = [row for row in body['archived_items'] if row['id'] == doc_id]
+        assert len(hidden) == 1
+        assert hidden[0]['cost'] == 700
+        assert hidden[0]['archived'] is True
+        listed = client.get('/api/organise').get_json()
+        assert all(item['id'] != doc_id for item in listed['items'])
+        assert any(item['id'] == car_id for item in listed['items'])
         with app.app_context():
-            assert db.session.get(OrganiseItem, doc_id) is None
+            kept = db.session.get(OrganiseItem, doc_id)
+            assert kept is not None
+            assert kept.archived is True
             assert db.session.get(OrganiseItem, car_id) is not None
-            row = db.session.get(OrganiseArchive, filed[0]['id'])
-            if row:
-                db.session.delete(row)
-            db.session.commit()
+            assert db.session.get(OrganiseItem, car_id).archived is False
+
+        restored = client.post(f'/api/organise/{doc_id}/restore')
+        assert restored.status_code == 200
+        back = client.get('/api/organise').get_json()
+        assert any(item['id'] == doc_id and not item['archived'] for item in back['items'])
+        assert all(item['id'] != doc_id for item in back['archived_items'])
     finally:
         with app.app_context():
             item = db.session.get(OrganiseItem, car_id)

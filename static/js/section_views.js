@@ -65,21 +65,31 @@
         } catch (e) { /* ignore */ }
     }
 
+    function reveal(root) {
+        if (!root) return;
+        root.classList.add('is-active-view');
+        // Sections are parked off-document, and Organise is also display:none
+        // until adult mode. content-visibility:auto then skips the first paint,
+        // so the section looks blank until a full reload. Force a real layout.
+        root.style.contentVisibility = 'visible';
+        void root.offsetHeight;
+    }
+
     function place(record) {
         const parent = record.parent;
         if (!parent) return;
-        if (record.root.isConnected && record.root.parentNode === parent) {
-            record.root.classList.add('is-active-view');
-            return;
+        if (!(record.root.isConnected && record.root.parentNode === parent)) {
+            const next = record.next;
+            if (next && next.parentNode === parent) parent.insertBefore(record.root, next);
+            else parent.appendChild(record.root);
         }
-        const next = record.next;
-        if (next && next.parentNode === parent) parent.insertBefore(record.root, next);
-        else parent.appendChild(record.root);
-        record.root.classList.add('is-active-view');
+        reveal(record.root);
     }
 
     function park(record) {
-        if (!record || !record.root.isConnected) return;
+        if (!record || !record.root) return;
+        record.root.style.contentVisibility = '';
+        if (!record.root.isConnected) return;
         releaseViewMedia(record.root);
         record.root.classList.remove('is-active-view');
         parked.appendChild(record.root);
@@ -108,11 +118,33 @@
         });
     }
 
+    function registerNode(id) {
+        if (!id || views.has(id)) return views.has(id);
+        const node = document.getElementById(id);
+        if (!node) return false;
+        const root = rootFor(node);
+        if (!root || !root.parentNode) return false;
+        views.set(id, {
+            id: id,
+            node: node,
+            root: root,
+            parent: root.parentNode,
+            next: root.nextSibling
+        });
+        return true;
+    }
+
+    function registerFromNav() {
+        navButtons().forEach(btn => registerNode(btn.dataset.target));
+        document.querySelectorAll('[data-app-view][id]').forEach(el => registerNode(el.id));
+    }
+
     function show(id, opts) {
         opts = opts || {};
-        if (!views.has(id)) return false;
+        if (!views.has(id) && !registerNode(id)) return false;
         const next = views.get(id);
         if (activeId === id && next.root.isConnected) {
+            reveal(next.root);
             markNav(id);
             return true;
         }
@@ -136,20 +168,13 @@
 
     function init() {
         if (ready) return;
-        if (!document.getElementById('side-nav') || !document.getElementById(DEFAULT_VIEW)) return;
-        navButtons().forEach(btn => {
-            const node = document.getElementById(btn.dataset.target);
-            if (!node || views.has(btn.dataset.target)) return;
-            const root = rootFor(node);
-            hoistFixedOverlays(root);
-            views.set(btn.dataset.target, {
-                id: btn.dataset.target,
-                node: node,
-                root: root,
-                parent: root.parentNode,
-                next: root.nextSibling
-            });
-        });
+        if (!document.getElementById('side-nav') || !document.getElementById(DEFAULT_VIEW)) {
+            init.tries = (init.tries || 0) + 1;
+            if (init.tries < 20) setTimeout(init, 50);
+            return;
+        }
+        registerFromNav();
+        views.forEach(record => hoistFixedOverlays(record.root));
         if (!views.size) return;
         document.body.classList.add('cr-section-views');
         const boot = document.getElementById('cr-boot-views');
@@ -168,6 +193,12 @@
             const fromState = history.state && history.state.crView;
             const id = (fromState && views.has(fromState)) ? fromState : (hashId() || DEFAULT_VIEW);
             show(views.has(id) ? id : DEFAULT_VIEW, { history: false });
+        });
+        // A click that lands before this script can cancel it still changes
+        // the hash. Honour that on the first navigation, not only after reload.
+        window.addEventListener('hashchange', () => {
+            const id = hashId();
+            if (id) show(id, { history: false });
         });
     }
 

@@ -7,6 +7,8 @@
 
     let organiseItems = [];
     let organiseArchive = [];
+    let archivedItems = [];
+    let organiseLoaded = false;
     let archiveOpen = false;
     let editingItemId = null;
     let pendingPhotoFile = null;
@@ -380,7 +382,7 @@
                 </div>
                 <div class="org-car-actions admin-only">
                     <button class="org-btn-edit" onclick="organiseEdit(${item.id})" title="Edit car"><i class="fas fa-pencil-alt"></i></button>
-                    <button class="org-btn-delete" onclick="organiseDelete(${item.id})" title="Delete car"><i class="fas fa-trash"></i></button>
+                    <button class="org-btn-delete org-archive-action" onclick="organiseDelete(${item.id})" title="Archive car"><i class="fas fa-box-archive"></i></button>
                 </div>
             </div>
             <div class="org-widget-grid" id="car-widgets-${item.id}">
@@ -519,7 +521,7 @@
             const paidControl = doc.paid
                 ? `<label class="org-widget-paid is-done"><input type="checkbox" checked aria-label="${safeTitle} is paid" onchange="organiseTogglePaid(${doc.id})"> Paid</label>`
                 : `<label class="org-widget-paid"><input type="checkbox" aria-label="Mark ${safeTitle} as paid" onchange="organiseStartRenewal(${doc.id}, this)"> Mark paid</label>`;
-            const footer = `<div class="org-widget-actions">${paidControl}<button type="button" class="org-widget-delete" onclick="organiseDelete(${doc.id})" title="Delete ${safeTitle}"><i class="fas fa-trash"></i></button></div>`;
+            const footer = `<div class="org-widget-actions">${paidControl}<button type="button" class="org-widget-delete org-archive-action" onclick="organiseDelete(${doc.id})" title="Archive ${safeTitle}"><i class="fas fa-box-archive"></i></button></div>`;
             widgets.push(widgetMarkup({
                 label: safeTitle,
                 icon: doc.icon || '<i class="fas fa-file-alt"></i>',
@@ -693,7 +695,7 @@
                 <button class="org-btn-toggle-paid" onclick="organiseTogglePaid(${item.id})" title="${item.paid ? 'Mark unpaid' : 'Mark paid and set next due date'}">
                     ${item.paid ? '<i class="fas fa-times-circle"></i>' : '<i class="fas fa-check-circle"></i>'}
                 </button>
-                <button class="org-btn-delete" onclick="organiseDelete(${item.id})" title="Delete"><i class="fas fa-trash"></i></button>
+                <button class="org-btn-delete org-archive-action" onclick="organiseDelete(${item.id})" title="Archive"><i class="fas fa-box-archive"></i></button>
             </div>
         </div>`;
     }
@@ -820,8 +822,7 @@
         const deleteBtn = document.getElementById('org-modal-delete');
         if (deleteBtn) deleteBtn.style.display = item ? '' : 'none';
         const archiveBtn = document.getElementById('org-modal-archive');
-        const canArchive = !!(item && !isVehicle(item));
-        if (archiveBtn) archiveBtn.style.display = canArchive ? '' : 'none';
+        if (archiveBtn) archiveBtn.style.display = 'none';
 
         modal.style.display = 'flex';
         setTimeout(() => document.getElementById('org-input-title').focus(), 80);
@@ -1135,13 +1136,17 @@
         const item = organiseItems.find(i => i.id === id);
         if (!item) return;
         const kids = childItems(id);
-        const extra = kids.length ? ` This will also delete ${kids.length} linked document${kids.length === 1 ? '' : 's'}.` : '';
-        if (!confirm(`Delete "${item.title}"?${extra}`)) return;
+        const extra = kids.length ? ` Its ${kids.length} linked document${kids.length === 1 ? '' : 's'} will be archived too.` : '';
+        const renewalHint = item.parent_id
+            ? ' Use Mark paid instead if you still need next year’s renewal on the car.'
+            : '';
+        if (!confirm(`Archive "${item.title}"? It leaves this list and can be restored from Archive.${extra}${renewalHint}`)) return;
         closeModal();
         fetch(`/api/organise/${id}`, { method: 'DELETE' })
             .then(r => r.json())
             .then(res => {
-                if (!res.success) { alert(res.error || 'Failed to delete'); return; }
+                if (!res.success) { alert(res.error || 'Failed to archive'); return; }
+                archiveOpen = true;
                 loadOrganise();
             })
             .catch(() => alert('Network error'));
@@ -1233,11 +1238,37 @@
         loadOrganise();
     }
 
+    function renderArchivedItems() {
+        if (!archivedItems.length) return '';
+        const rows = archivedItems.map(item => {
+            const bits = [];
+            if (item.category) bits.push(escapeHtml(item.category));
+            if (item.due_date) bits.push(`due ${formatDate(item.due_date)}`);
+            if (item.provider) bits.push(escapeHtml(item.provider));
+            if (item.cost != null) bits.push(`$${parseFloat(item.cost).toFixed(2)}`);
+            const icon = item.icon ? `${escapeHtml(item.icon)} ` : '';
+            return `
+                <div class="org-archive-row">
+                    <div class="org-archive-main">
+                        <div class="org-archive-title">${icon}${escapeHtml(item.title)}</div>
+                        <div class="org-archive-meta">${bits.join(' · ') || 'Archived item'}</div>
+                    </div>
+                    <button type="button" class="org-btn-secondary org-archive-restore admin-only" onclick="organiseRestore(${item.id})">Restore</button>
+                </div>`;
+        }).join('');
+        return `
+            <div class="org-archive-group">
+                <div class="org-archive-car">Hidden items</div>
+                ${rows}
+            </div>`;
+    }
+
     function renderArchive() {
         const panel = document.getElementById('organise-archive');
         const countEl = document.getElementById('organise-archive-count');
         const toggle = document.getElementById('organise-archive-btn');
-        if (countEl) countEl.textContent = organiseArchive.length ? String(organiseArchive.length) : '';
+        const archiveCount = organiseArchive.length + archivedItems.length;
+        if (countEl) countEl.textContent = archiveCount ? String(archiveCount) : '';
         if (toggle) toggle.classList.toggle('is-active', archiveOpen);
         if (!panel) return;
         if (!archiveOpen) {
@@ -1245,10 +1276,10 @@
             return;
         }
         panel.style.display = '';
-        if (!organiseArchive.length) {
+        if (!archiveCount) {
             panel.innerHTML = `
                 <h3 class="org-category-heading"><i class="fas fa-archive"></i> Archive</h3>
-                <p class="org-empty">Nothing archived yet. Mark rego or insurance as paid and that payment is kept here. You can also move an old document into the archive from its edit form.</p>`;
+                <p class="org-empty">Nothing archived yet. Mark rego or insurance as paid and that payment is kept here. Archive hides an item without deleting it.</p>`;
             return;
         }
         const groups = new Map();
@@ -1281,10 +1312,24 @@
                 ${body}
             </div>`;
         }).join('');
+        const history = organiseArchive.length
+            ? `<h3 class="org-category-heading">Past payments</h3>${blocks}`
+            : '';
         panel.innerHTML = `
             <h3 class="org-category-heading"><i class="fas fa-archive"></i> Archive</h3>
-            ${blocks}`;
+            ${renderArchivedItems()}
+            ${history}`;
     }
+
+    window.organiseRestore = function (id) {
+        fetch(`/api/organise/${id}/restore`, { method: 'POST' })
+            .then(r => r.json())
+            .then(res => {
+                if (!res.success) { alert(res.error || 'Failed to restore'); return; }
+                loadOrganise();
+            })
+            .catch(() => alert('Network error'));
+    };
 
     window.organiseDeleteArchive = function (id) {
         if (!confirm('Remove this from the archive?')) return;
@@ -1463,8 +1508,10 @@
             .then(r => r.json())
             .then(res => {
                 if (res.success) {
+                    organiseLoaded = true;
                     organiseItems = res.items;
                     organiseArchive = res.archive || [];
+                    archivedItems = res.archived_items || [];
                     renderOrganise();
                     renderArchive();
                     checkUrgentRenewals(organiseItems);
@@ -1494,6 +1541,10 @@
         document.getElementById('organise-archive-btn')?.addEventListener('click', () => {
             archiveOpen = !archiveOpen;
             renderArchive();
+        });
+        document.addEventListener('cr:viewchange', (event) => {
+            if (!event.detail || event.detail.id !== 'organise-section') return;
+            if (!organiseLoaded) loadOrganise();
         });
         document.getElementById('org-modal-archive')?.addEventListener('click', () => {
             if (editingItemId) organiseMoveToArchive(editingItemId);

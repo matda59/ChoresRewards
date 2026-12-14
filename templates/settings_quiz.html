@@ -323,10 +323,10 @@
                     '<option value="' + t + '"' + (t === type ? ' selected' : '') + '>' + esc(TYPE_LABELS[t]) + '</option>'
                 ).join('') +
             '</select>' +
-            '<select class="quiz-select js-difficulty" style="max-width:130px;">' +
-                ['easy', 'complex'].map(d =>
+            '<select class="quiz-select js-difficulty" style="max-width:180px;">' +
+                ['easy', 'complex', 'challenge'].map(d =>
                     '<option value="' + d + '"' + (d === (q.difficulty || 'complex') ? ' selected' : '') + '>' +
-                    (d === 'easy' ? 'Easy (younger)' : 'Complex (older)') + '</option>'
+                    (d === 'easy' ? 'Easy (age 4 and under)' : d === 'challenge' ? 'Challenge (age 10+)' : 'Standard (younger)') + '</option>'
                 ).join('') +
             '</select>' +
             '<span style="flex:1;"></span>' +

@@ -7792,6 +7792,22 @@ html.adult-mode .admin-only[data-display="inline-flex"] {
     display: inline-flex !important;
 }
 
+/* Admin nav links were display:revert (inline). Width and height do not apply
+   to an inline link, so the first tap could miss. Keep the 48px hit target. */
+html.adult-mode #side-nav a.side-nav-btn.admin-only {
+    display: flex !important;
+}
+
+/* The visible section must paint on the first navigation. Organise is
+   display:none until adult mode and also uses content-visibility:auto, which
+   skipped that first paint until a reload. */
+body.cr-section-views .is-active-view {
+    content-visibility: visible !important;
+}
+html.adult-mode body.cr-section-views section.admin-only.is-active-view {
+    display: block !important;
+}
+
 /* ── Padlock button ───────────────────────────────────────────────────────────*/
 #adult-lock-btn {
     display: flex;
@@ -9108,6 +9124,34 @@ html.adult-mode .admin-only[data-display="inline-flex"] {
     transform: none;
 }
 
+.org-archive-action {
+    background: rgba(14, 165, 233, 0.14) !important;
+    color: #0369a1 !important;
+    min-width: 44px;
+    min-height: 44px;
+}
+.org-widget-delete.org-archive-action {
+    border-radius: 8px;
+}
+.org-archive-restore {
+    min-height: 44px;
+    padding: 8px 14px;
+    white-space: nowrap;
+}
+.org-archive-row {
+    align-items: center;
+    gap: 10px;
+}
+
+@media (max-width: 1024px) {
+    .organise-section { padding: 10px 10px 12px; }
+    .organise-toolbar { margin-bottom: 0.6rem; gap: 8px; }
+    .org-subtitle { font-size: 0.85em; min-width: 0; }
+    .org-car-list { gap: 10px; }
+    .org-widget-grid { gap: 8px; padding: 0 10px 10px; }
+    .org-add-btn, .org-quick-btn, .org-archive-restore { min-height: 44px; }
+}
+
 @media (max-width: 600px) {
     .org-cards-row { flex-direction: column; }
     .org-card { max-width: 100%; }
@@ -9116,10 +9160,15 @@ html.adult-mode .admin-only[data-display="inline-flex"] {
     .org-widget { min-height: 88px; padding: 10px 10px; }
     .org-widget--doc { padding: 0; min-height: 0; }
     .org-widget--wide { grid-column: 1 / -1; }
-    .org-car-header { padding: 10px 12px; }
+    .org-car-header { padding: 10px 12px; flex-wrap: wrap; }
+    .org-car-actions { width: 100%; justify-content: flex-end; }
     .organise-toolbar { flex-direction: column; align-items: stretch; }
     .org-toolbar-actions { width: 100%; }
-    .org-add-btn, .org-quick-btn { flex: 1; justify-content: center; }
+    .org-add-btn, .org-quick-btn { flex: 1; justify-content: center; min-height: 44px; }
+    .org-modal-footer { flex-wrap: wrap; }
+    .org-modal-footer .org-btn-primary,
+    .org-modal-footer .org-btn-secondary,
+    .org-modal-footer .org-btn-danger { min-height: 44px; }
 }
 
 /* ── Emoji Picker ─────────────────────────────────────────────────────────── */

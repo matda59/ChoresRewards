@@ -114,11 +114,37 @@ def safe_stored_extension(filename, allowed):
 # quiz_questions.py defaults.
 QUIZ_QUESTIONS_FILENAME = 'quiz_questions.json'
 QUIZ_QUESTION_TYPES = ('animal_image', 'animal_sound', 'landmark', 'fact')
-QUIZ_DIFFICULTIES = ('easy', 'complex')
+QUIZ_DIFFICULTIES = ('easy', 'complex', 'challenge')
+# Screen minutes for a correct daily quiz in Tech Time.
+# The previous award was the ordinary all-chores bonus, whose default is 10.
+QUIZ_CORRECT_SCREEN_MINUTES = 20
 
 
 def _quiz_questions_path():
     return os.path.join(current_app.instance_path, QUIZ_QUESTIONS_FILENAME)
+
+
+def ensure_quiz_correct_minutes():
+    """Make a correct quiz worth 20 screen minutes.
+
+    Older installs had no separate quiz amount, so a right answer paid the
+    all-chores bonus (10 minutes when Tech Time uses the default). If that
+    old amount, or nothing, is stored, replace it with 20. Other bonus
+    settings and minutes already on the ledger are left as they are.
+    """
+    raw = AppSetting.get('quiz_correct_minutes')
+    if str(raw).strip() == str(QUIZ_CORRECT_SCREEN_MINUTES):
+        return QUIZ_CORRECT_SCREEN_MINUTES
+    AppSetting.set('quiz_correct_minutes', str(QUIZ_CORRECT_SCREEN_MINUTES))
+    return QUIZ_CORRECT_SCREEN_MINUTES
+
+
+def _with_challenge_questions(questions):
+    """Add the age 10–11 bank once. Later edits in Settings are kept."""
+    from quiz_challenge import challenge_questions
+    if any(isinstance(item, dict) and item.get('difficulty') == 'challenge' for item in questions):
+        return list(questions), False
+    return list(questions) + list(challenge_questions), True
 
 
 def load_quiz_questions():
@@ -130,14 +156,18 @@ def load_quiz_questions():
             with open(path, 'r', encoding='utf-8') as f:
                 data = _json.load(f)
             if isinstance(data, list):
-                return data
+                merged, changed = _with_challenge_questions(data)
+                if changed:
+                    save_quiz_questions(merged)
+                return merged
         except Exception:
             pass
-    # Seed from bundled defaults
+    # Seed from bundled defaults plus the older-child challenge bank.
     try:
         from quiz_questions import quiz_questions as _default_questions
-        save_quiz_questions(_default_questions)
-        return list(_default_questions)
+        seeded, _changed = _with_challenge_questions(list(_default_questions))
+        save_quiz_questions(seeded)
+        return seeded
     except Exception:
         return []
 
@@ -2450,11 +2480,13 @@ def api_bonus_settings():
     bonus_static = AppSetting.get('bonus_static', '10')
     bonus_min = AppSetting.get('bonus_min', '2')
     bonus_max = AppSetting.get('bonus_max', '8')
+    quiz_correct_minutes = ensure_quiz_correct_minutes()
     return jsonify({
         'bonus_mode': bonus_mode,
         'bonus_static': bonus_static,
         'bonus_min': bonus_min,
-        'bonus_max': bonus_max
+        'bonus_max': bonus_max,
+        'quiz_correct_minutes': quiz_correct_minutes,
     })
 
 @routes_bp.route('/api/person_points', methods=['GET'])
@@ -4445,7 +4477,7 @@ def api_notifications():
             services_by_car[svc.organise_item_id].append(svc)
 
         for item in org_items:
-            if item.paid or not item.due_date:
+            if item.archived or item.paid or not item.due_date:
                 continue
             days = (item.due_date - today).days
             if days > _reminder_window(item):
@@ -4465,7 +4497,7 @@ def api_notifications():
             })
 
         for car in org_items:
-            if car.parent_id or car.category != 'Car':
+            if car.archived or car.parent_id or car.category != 'Car':
                 continue
             next_date, next_km, odo = _effective_service_target(car, services_by_car.get(car.id, []))
             date_days = (next_date - today).days if next_date else None
@@ -4621,13 +4653,21 @@ def award_bonus_points():
         bonus_min = AppSetting.get('bonus_min')
         bonus_max = AppSetting.get('bonus_max')
         bonus_once_per_day = AppSetting.get('bonus_once_per_day', 'true').lower() == 'true'
+        quiz_correct = bool(data.get('quiz_correct'))
+        reward_system = AppSetting.get_reward_system()
+        quiz_minutes = ensure_quiz_correct_minutes()
 
-        # If mode is 'none', never award bonus
-        if bonus_mode == 'none':
+        # A right answer in Tech Time pays the quiz amount, not the smaller
+        # all-chores bonus. Skip and a wrong answer still use that bonus.
+        if quiz_correct and reward_system == 'tech_time':
+            if float(bonus_points) != float(quiz_minutes):
+                return jsonify({
+                    'success': False,
+                    'message': f'A correct quiz awards {quiz_minutes} minutes.',
+                }), 400
+        elif bonus_mode == 'none':
             return jsonify({'success': False, 'message': 'No bonus points mode is enabled.'}), 400
-
-        # Validate bonus_points against settings
-        if bonus_mode == 'static':
+        elif bonus_mode == 'static':
             try:
                 allowed = float(bonus_static)
             except (TypeError, ValueError):
@@ -4687,9 +4727,13 @@ def award_bonus_points():
             person.last_bonus_awarded = datetime.now(timezone.utc)
             db.session.commit()
             balance = tech_time_balance(person.id)
+            if quiz_correct:
+                bonus_note = f"{minutes} quiz bonus screen minutes were awarded to {person.name}"
+            else:
+                bonus_note = f"{minutes} bonus tech time minutes were awarded to {person.name}"
             log_activity(
                 'bonus_points_awarded',
-                f"{minutes} bonus tech time minutes were awarded to {person.name}",
+                bonus_note,
                 user_name=person.name
             )
             return jsonify({
@@ -6006,13 +6050,46 @@ def _archive_rows():
     return [row.to_dict() for row in rows]
 
 
+def _organise_lists():
+    """Active rows, plus full items that were archived and can be restored."""
+    from models import OrganiseItem
+    rows = OrganiseItem.query.order_by(
+        OrganiseItem.category, OrganiseItem.sort_order, OrganiseItem.id,
+    ).all()
+    active = [item.to_dict() for item in rows if not item.archived]
+    archived_items = [item.to_dict() for item in rows if item.archived]
+    return active, archived_items
+
+
+def _mark_organise_archived(item):
+    """Hide an item and, for a car, the documents on it. Rows are kept."""
+    from models import OrganiseItem
+    item.archived = True
+    if not item.parent_id:
+        for child in OrganiseItem.query.filter_by(parent_id=item.id).all():
+            child.archived = True
+
+
+def _restore_organise_item(item):
+    """Put an archived item back. Restoring a document also shows its car."""
+    from models import OrganiseItem
+    item.archived = False
+    if item.parent_id:
+        parent = OrganiseItem.query.get(item.parent_id)
+        if parent and parent.archived:
+            parent.archived = False
+    else:
+        for child in OrganiseItem.query.filter_by(parent_id=item.id).all():
+            child.archived = False
+
+
 @routes_bp.route('/api/organise', methods=['GET'])
 def api_organise_list():
-    from models import OrganiseItem
-    items = OrganiseItem.query.order_by(OrganiseItem.category, OrganiseItem.sort_order, OrganiseItem.id).all()
+    active, archived_items = _organise_lists()
     return jsonify({
         'success': True,
-        'items': [i.to_dict() for i in items],
+        'items': active,
+        'archived_items': archived_items,
         'archive': _archive_rows(),
     })
 
@@ -6230,17 +6307,15 @@ def api_organise_move_to_archive(item_id):
                 'error': 'Archive the documents on this car, not the car itself',
             }), 400
         title = item.title
-        _file_organise_archive(
-            item,
-            paid_on=item.last_date or date.today(),
-            cost=item.cost,
-            covered_until=item.due_date,
-            next_due=None,
-        )
-        db.session.delete(item)
+        _mark_organise_archived(item)
         db.session.commit()
         log_activity('organise_archived', f"Organise item '{title}' moved to the archive")
-        return jsonify({'success': True, 'archive': _archive_rows()})
+        _active, archived_items = _organise_lists()
+        return jsonify({
+            'success': True,
+            'archive': _archive_rows(),
+            'archived_items': archived_items,
+        })
     except Exception as exc:
         db.session.rollback()
         return jsonify({'success': False, 'error': str(exc)}), 400
@@ -6257,17 +6332,39 @@ def api_organise_delete(item_id):
         if not item:
             return jsonify({'success': False, 'error': 'Item not found'}), 404
         title = item.title
-        children = OrganiseItem.query.filter_by(parent_id=item.id).all()
-        for child in children:
-            db.session.delete(child)
-        db.session.delete(item)
+        _mark_organise_archived(item)
         db.session.commit()
-        log_activity('organise_deleted', f"Organise item '{title}' deleted")
-        return jsonify({'success': True})
+        log_activity('organise_archived', f"Organise item '{title}' archived")
+        return jsonify({'success': True, 'archived': True})
     except Exception as exc:
         db.session.rollback()
         return jsonify({'success': False, 'error': str(exc)}), 400
-        return jsonify({'success': False, 'error': str(e)}), 400
+
+
+@routes_bp.route('/api/organise/<int:item_id>/restore', methods=['POST'])
+def api_organise_restore(item_id):
+    """Bring an archived car or document back to the default list."""
+    _guard = _adult_required()
+    if _guard:
+        return _guard
+    from models import OrganiseItem
+    try:
+        item = OrganiseItem.query.get(item_id)
+        if not item:
+            return jsonify({'success': False, 'error': 'Item not found'}), 404
+        title = item.title
+        _restore_organise_item(item)
+        db.session.commit()
+        log_activity('organise_restored', f"Organise item '{title}' restored from the archive")
+        active, archived_items = _organise_lists()
+        return jsonify({
+            'success': True,
+            'items': active,
+            'archived_items': archived_items,
+        })
+    except Exception as exc:
+        db.session.rollback()
+        return jsonify({'success': False, 'error': str(exc)}), 400
 
 
 # ── Vehicle Service History API ───────────────────────────────────────────────
