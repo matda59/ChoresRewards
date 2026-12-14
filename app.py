@@ -131,7 +131,12 @@ if quiz_path not in sys.path:
     sys.path.append(os.path.dirname(__file__))
 from quiz_questions import quiz_questions
 
-from routes import filename_has_executable_extension, raise_extra_chore_screen_time, routes_bp
+from routes import (
+    ensure_quiz_correct_minutes,
+    filename_has_executable_extension,
+    raise_extra_chore_screen_time,
+    routes_bp,
+)
 from models import format_tech_minutes, minutes_from_points, tech_minutes_for_chore
 
 app.jinja_env.filters['tech_time'] = format_tech_minutes
@@ -204,6 +209,7 @@ with app.app_context():
             ('next_service_mileage', 'INTEGER'),
             ('next_service_explicit', 'BOOLEAN DEFAULT 0'),
             ('parent_id', 'INTEGER'),
+            ('archived', 'BOOLEAN DEFAULT 0'),
         ]
         _org_changed = False
         for _cn, _ct in _org_new:
@@ -245,6 +251,10 @@ with app.app_context():
     # Tech Time treated that as minutes. Raise those rows to 10–20 minutes.
     # Points, cash, and regular chores are not rewritten.
     raise_extra_chore_screen_time()
+    # A correct quiz used to pay the ordinary all-chores bonus (10 minutes
+    # in Tech Time). Store 20 minutes without rewriting other bonus settings
+    # or minutes that were already awarded.
+    ensure_quiz_correct_minutes()
 
     # Tech time keeps a ledger table (tech_time_entry). create_all() above
     # creates it on an existing database and does not rewrite person.points

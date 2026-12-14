@@ -53,6 +53,36 @@ function getNextQuestionFromPool(poolKey, questions) {
   return questions.find(q => q.__quizId === nextQuestionId) || questions[0];
 }
 
+// Ages 10 and up get the Year 4/5 challenge bank. A younger child, including
+// a 5-year-old, keeps the easier set. Four and under stay on the animal sounds.
+function questionsForAge(allQuestions, age) {
+  const questions = Array.isArray(allQuestions) ? allQuestions : [];
+  const ageNumber = Number(age);
+  let poolKey = 'complex';
+  let selected = questions.filter(function (question) {
+    return question.difficulty === 'complex';
+  });
+  if (Number.isFinite(ageNumber) && ageNumber >= 10) {
+    poolKey = 'challenge';
+    selected = questions.filter(function (question) {
+      return question.difficulty === 'challenge';
+    });
+  } else if (Number.isFinite(ageNumber) && ageNumber <= 4) {
+    poolKey = 'easy';
+    selected = questions.filter(function (question) {
+      return question.difficulty === 'easy';
+    });
+  }
+  if (!selected.length) {
+    selected = questions.filter(function (question) {
+      return question.difficulty !== 'challenge';
+    });
+    poolKey = selected.length ? 'fallback' : 'all';
+    if (!selected.length) selected = questions.slice();
+  }
+  return { poolKey: poolKey, questions: selected };
+}
+
 function showQuizModal(personId, onResult) {
   // Each person who finishes their chores gets their own quiz.
   // A page-wide "already shown" flag used to skip everyone after the first person.
@@ -65,29 +95,15 @@ function showQuizModal(personId, onResult) {
     __quizId: index
   }));
 
-    // Filter questions based on person's age
-  let questionsToUse = questionsWithIds;
-  let poolKey = 'all';
-    if (window.person_ages && personId && window.person_ages[personId]) {
-        const age = window.person_ages[personId];
-        if (age <= 4) {
-            // 4 years old or below: only easy questions (animal sounds)
-      questionsToUse = questionsWithIds.filter(q => q.difficulty === 'easy');
-      poolKey = 'easy';
-        } else {
-            // Above 4 years old: complex questions (animal images, landmarks, facts)
-      questionsToUse = questionsWithIds.filter(q => q.difficulty === 'complex');
-      poolKey = 'complex';
-        }
-    }
+  const storedAge = window.person_ages && personId != null
+    ? window.person_ages[personId]
+    : undefined;
+  const ageBand = questionsForAge(questionsWithIds, storedAge);
+  let questionsToUse = ageBand.questions;
+  let poolKey = ageBand.poolKey;
 
-  // An age band with no questions still gets the rest of the bank.
   // An empty bank is reported so the celebration can say so, instead of
   // closing as if the person had skipped.
-  if (!questionsToUse.length && questionsWithIds.length) {
-    questionsToUse = questionsWithIds;
-    poolKey = 'all';
-  }
   if (!questionsToUse.length) {
     onResult(false, true, 'unavailable');
     return;
@@ -192,5 +208,5 @@ function showQuizModal(personId, onResult) {
 }
 
 if (typeof module === 'object' && module.exports) {
-  module.exports = { showQuizModal };
+  module.exports = { showQuizModal, questionsForAge };
 }

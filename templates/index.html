@@ -57,7 +57,7 @@
         <meta http-equiv="Pragma" content="no-cache">
         <meta http-equiv="Expires" content="0">
         <title>ChoresRewards</title>
-        <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}?v=20261205b">
+        <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}?v=20261214a">
         <!-- Add Font Awesome for icons -->
         <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
                 <script src="{{ url_for('static', filename='js/auth.js') }}"></script>
@@ -508,7 +508,7 @@ window.addEventListener('DOMContentLoaded', function() {
 
 {% include 'fragments/side_nav.html' %}
 <script src="{{ url_for('static', filename='js/side_nav.js') }}"></script>
-<script src="{{ url_for('static', filename='js/section_views.js') }}?v=20261130a"></script>
+<script src="{{ url_for('static', filename='js/section_views.js') }}?v=20261214a"></script>
 <script src="{{ url_for('static', filename='js/screensaver.js') }}?v=20261205a"></script>
 <!-- Toast container for notifications -->
 <div id="toast-container" style="position:fixed;top:24px;right:24px;z-index:99999;display:flex;flex-direction:column;gap:12px;"></div>
@@ -629,8 +629,8 @@ window.addEventListener('DOMContentLoaded', function() {
         window.PERSON_EARNED_KEYS = {{ person_earned_keys | tojson }};
         window.PERSON_TOTAL_COMPLETED = {{ person_total_completed | tojson }};
     </script>
-    <script src="{{ url_for('static', filename='js/quiz.js') }}?v=20261212a"></script>
-    <script src="{{ url_for('static', filename='js/organise.js') }}?v=20260915a"></script>
+    <script src="{{ url_for('static', filename='js/quiz.js') }}?v=20261214a"></script>
+    <script src="{{ url_for('static', filename='js/organise.js') }}?v=20261214a"></script>
     <script>
     // Show quiz as part of celebration overlay
         function showQuizForBonusCelebration(personId, onDone) {
@@ -682,7 +682,9 @@ window.addEventListener('DOMContentLoaded', function() {
                     onDone(false);
                 } else if (correct) {
                     result = 'correct';
-                    btn.textContent = 'Awesome! 🚀 (Correct! Extra Bonus points!)';
+                    btn.textContent = window.REWARD_SYSTEM === 'tech_time'
+                        ? 'Awesome! 20 minutes of screen time!'
+                        : 'Awesome! 🚀 (Correct! Extra Bonus points!)';
                     btn.style.background = '#6366f1';
                     btn.style.display = '';
                     onDone(true);
@@ -7918,7 +7920,7 @@ function updateStreakDisplay(column, streakCount) {
     </h2>
     <div class="organise-body">
         <div class="organise-toolbar">
-            <p class="org-subtitle">Tick Mark paid on rego or insurance, enter next year’s date, and the payment you just made is kept in Archive.</p>
+            <p class="org-subtitle">Mark rego or insurance paid to file that payment. Archive hides an item without deleting it.</p>
             <div class="org-toolbar-actions">
                 <button id="organise-archive-btn" class="org-quick-btn admin-only" type="button"><i class="fas fa-archive"></i> Archive <span id="organise-archive-count" class="org-archive-count"></span></button>
                 <button id="organise-add-btn" class="org-add-btn admin-only"><i class="fas fa-plus"></i> Add</button>
@@ -8073,7 +8075,7 @@ function updateStreakDisplay(column, streakCount) {
         </div>
         <div class="org-modal-footer">
             <button type="button" id="org-modal-archive" class="org-btn-secondary" style="display:none;">Move to archive</button>
-            <button type="button" id="org-modal-delete" class="org-btn-danger" style="display:none;">Delete</button>
+            <button type="button" id="org-modal-delete" class="org-btn-danger" style="display:none;">Archive</button>
             <button id="org-modal-cancel" class="org-btn-secondary">Cancel</button>
             <button id="org-modal-save" class="org-btn-primary">Save</button>
         </div>
@@ -9065,9 +9067,40 @@ function showCelebrationWithBonus(personName, avatarUrl, personId) {
             let bonusStatic = parseFloat(settings.bonus_static) || 10;
             let bonusMin = parseFloat(settings.bonus_min) || 2;
             let bonusMax = parseFloat(settings.bonus_max) || 8;
-            // If quiz correct, increase bonus
+            const quizMinutes = parseFloat(settings.quiz_correct_minutes);
+            const correctMinutes = (Number.isFinite(quizMinutes) && quizMinutes > 0) ? quizMinutes : 20;
+            // A right answer in Tech Time is 20 screen minutes, not the
+            // smaller all-chores bonus. Points and cash keep their bonus.
+            if (correct && window.REWARD_SYSTEM === 'tech_time') {
+                fetch('/award_bonus_points', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        person_id: parseInt(personId, 10),
+                        bonus_points: correctMinutes,
+                        quiz_correct: true
+                    })
+                })
+                .then(response => response.json())
+                .then(data => {
+                    if (!allDoneCelebrationOpen) return;
+                    if (data.success) {
+                        updateColumnPoints(personName);
+                    } else if ((data.message || data.error || '').includes('already awarded today')) {
+                        // Do not show overlay or slot machine
+                    } else {
+                        alert("Failed to award quiz screen time: " + (data.message || data.error || 'Unknown error'));
+                    }
+                })
+                .catch(err => {
+                    alert("Error awarding quiz screen time: " + err);
+                })
+                .finally(() => {
+                    bonusAwardingInProgress = false;
+                });
+                return;
+            }
             if (correct) {
-                // Always award the highest possible bonus for correct answers
                 if (bonusMode === 'static') {
                     // Use bonusStatic as is
                 } else if (bonusMode === 'range') {
@@ -10152,11 +10185,18 @@ function doRedeemReward(rewardId) {
                 // Stay on this page even when that section is not installed
                 // (for example Family Events with Google Calendar turned off).
                 e.preventDefault();
-                const go = () => {
+                // section_views.js installs the sections on a timer after
+                // DOMContentLoaded. One setTimeout(0) can run before that
+                // install, cancel the click, and leave the section parked
+                // until a reload reads the hash. Keep trying until it is ready.
+                const go = (attempt) => {
+                    if (!window.ChoresViews.ready()) {
+                        if (attempt < 40) setTimeout(() => go(attempt + 1), 25);
+                        return;
+                    }
                     if (window.ChoresViews.show(id)) btn.focus({ preventScroll: true });
                 };
-                if (window.ChoresViews.ready()) go();
-                else setTimeout(go, 0);
+                go(0);
                 return;
             }
             const section = document.getElementById(id);

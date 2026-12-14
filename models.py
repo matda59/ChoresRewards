@@ -230,6 +230,8 @@ class OrganiseItem(db.Model):
     due_date = db.Column(db.Date, nullable=True)
     last_date = db.Column(db.Date, nullable=True)
     paid = db.Column(db.Boolean, default=False)
+    # Hidden from the default Organise list. The row stays so it can be restored.
+    archived = db.Column(db.Boolean, default=False, nullable=False)
     cost = db.Column(db.Float, nullable=True)
     reminder_days = db.Column(db.Integer, default=30)
     icon = db.Column(db.String(20), nullable=True)
@@ -272,6 +274,7 @@ class OrganiseItem(db.Model):
             'due_date': self.due_date.isoformat() if self.due_date else None,
             'last_date': self.last_date.isoformat() if self.last_date else None,
             'paid': self.paid,
+            'archived': bool(self.archived),
             'cost': self.cost,
             'reminder_days': self.reminder_days,
             'icon': self.icon,
