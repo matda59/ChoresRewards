@@ -1,8 +1,11 @@
 requests
-Flask==2.3.2
-Flask-SQLAlchemy==3.0.5
+Flask==3.1.3
+Flask-SQLAlchemy==3.1.1
 SQLAlchemy==2.0.20
-gunicorn==20.1.0
+gunicorn==23.0.0
+Jinja2==3.1.6
+requests>=2.32.3,<3
+urllib3>=2.6.3,<3
 bcrypt
 tzlocal
 pytz

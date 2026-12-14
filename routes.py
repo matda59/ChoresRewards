@@ -34,7 +34,7 @@ import re
 import json as _json
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import fcntl
-from auth_guard import acceptable_secret, pin_matches, sees_adult_alerts, start_family_session
+from auth_guard import acceptable_secret, client_ip, pin_matches, sees_adult_alerts, start_family_session
 
 try:
     from google.oauth2 import service_account as _gsa
@@ -46,6 +46,108 @@ except ImportError:
     _GOOGLE_AUTH_AVAILABLE = False
 
 routes_bp = Blueprint('routes', __name__)
+
+_PUBLIC_ERROR = 'Something went wrong. Please try again.'
+
+# Writes that read a document or a balance and then save it. Held until the
+# request finishes so two taps cannot drop a shopping line or pay a chore twice.
+# Photo uploads and login stay off this list: a large upload must not freeze
+# the rest of the house.
+_HOUSEHOLD_LOCK_EXACT = frozenset({
+    '/complete_chore',
+    '/undo_complete_chore',
+    '/award_bonus_points',
+    '/complete_reward',
+    '/reset_points',
+    '/adjust_tech_time',
+    '/api/extra_chores/claim',
+})
+_HOUSEHOLD_LOCK_PREFIXES = (
+    '/api/shopping_list',
+    '/api/notes',
+    '/api/dashboard_notes',
+    '/api/text_pads',
+    '/api/meal_planner',
+    '/api/meal_ingredients',
+    '/api/meal_comment',
+    '/api/meal_vote',
+    '/api/meal_social',
+    '/api/meal_image',
+    '/api/shopping_stores',
+    '/api/organise',
+)
+
+
+def _unexpected_error(exc, status=500, key='error'):
+    """Log the real failure and send a generic message to the browser.
+
+    Validation messages the person should read are returned by the view.
+    Unexpected exceptions used to include SQL and file paths in the JSON.
+    """
+    try:
+        where = f'{request.method} {request.path}'
+    except Exception:
+        where = 'request'
+    print(f'[error] {where}: {type(exc).__name__}: {exc}', flush=True)
+    try:
+        log_activity('system_error', f'Unexpected error on {where}')
+    except Exception:
+        try:
+            db.session.rollback()
+        except Exception:
+            pass
+    return jsonify({'success': False, key: _PUBLIC_ERROR}), status
+
+
+@contextmanager
+def _household_write_lock():
+    folder = current_app.instance_path
+    try:
+        os.makedirs(folder, exist_ok=True)
+        fd = os.open(os.path.join(folder, 'household_write.lock'), os.O_CREAT | os.O_RDWR, 0o644)
+    except OSError as exc:
+        print(f'[lock] household write lock unavailable: {exc}', flush=True)
+        yield
+        return
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        os.close(fd)
+
+
+def _request_needs_household_lock(method, path):
+    if method not in ('POST', 'PUT', 'PATCH', 'DELETE'):
+        return False
+    if path in _HOUSEHOLD_LOCK_EXACT:
+        return True
+    return any(path == prefix or path.startswith(prefix + '/') for prefix in _HOUSEHOLD_LOCK_PREFIXES)
+
+
+@routes_bp.before_request
+def _lock_household_writes():
+    path = request.path or '/'
+    if len(path) > 1 and path.endswith('/'):
+        path = path[:-1]
+    if not _request_needs_household_lock(request.method, path):
+        return None
+    lock = _household_write_lock()
+    lock.__enter__()
+    g.cr_household_lock = lock
+    return None
+
+
+@routes_bp.teardown_request
+def _unlock_household_writes(_exc):
+    lock = getattr(g, 'cr_household_lock', None)
+    if lock is None:
+        return
+    g.cr_household_lock = None
+    lock.__exit__(None, None, None)
 
 # Script and server-config suffixes. A file with one of these anywhere in its
 # name must not be stored under static/uploads or sent back to the browser.
@@ -476,12 +578,8 @@ _MAX_PIN_ATTEMPTS = 3     # failures before lockout
 _PIN_LOCKOUT_SECONDS = 120 # lockout duration
 
 def _rl_key():
-    """Rate-limit key: the client IP, preferring the proxy headers Caddy and Cloudflare set."""
-    for header in ('CF-Connecting-IP', 'X-Real-IP', 'X-Forwarded-For'):
-        value = (request.headers.get(header) or '').split(',')[0].strip()
-        if value:
-            return f'pin:{value}'
-    return f'pin:{request.remote_addr or "0.0.0.0"}'
+    """Rate-limit key. Proxy headers are only trusted from a local proxy."""
+    return f'pin:{client_ip()}'
 
 def _rl_store_path():
     try:
@@ -1462,7 +1560,8 @@ def settings_quiz():
         except ValueError as e:
             error = str(e)
         except Exception as e:
-            error = f'Could not save quiz questions: {e}'
+            print(f'[error] saving quiz questions: {type(e).__name__}: {e}', flush=True)
+            error = 'Could not save quiz questions.'
     questions = load_quiz_questions()
     return render_template(
         'settings_quiz.html',
@@ -1506,7 +1605,8 @@ def settings_extras():
             except ValueError as e:
                 error = str(e)
             except Exception as e:
-                error = f'Could not save extra chores: {e}'
+                print(f'[error] saving extra chores: {type(e).__name__}: {e}', flush=True)
+                error = 'Could not save extra chores.'
     extras = _get_extra_chores()
     reward_system = AppSetting.get_reward_system()
     return render_template(
@@ -1614,7 +1714,7 @@ def api_extra_chores_claim():
         })
     except Exception as exc:
         db.session.rollback()
-        return jsonify({'success': False, 'error': str(exc)}), 400
+        return _unexpected_error(exc, 400)
 
 
 # ── Screensaver / Photo Slideshow ──────────────────────────────────────────────
@@ -2163,7 +2263,7 @@ def list_images():
         image_files.sort(key=str.lower)
         return jsonify({'success': True, 'images': image_files})
     except Exception as e:
-        return jsonify({'success': False, 'error': str(e)}), 500
+        return _unexpected_error(e)
 
 @routes_bp.route('/completed_chores_fragment')
 def completed_chores_fragment():
@@ -2265,8 +2365,7 @@ def add_reward():
     except Exception as e:
         db.session.rollback()
         print(f"[add_reward] Exception: {e}")
-        log_activity('system_error', f"Error adding reward: {str(e)}")
-        return jsonify({'success': False, 'error': str(e)}), 500
+        return _unexpected_error(e)
 
 @routes_bp.route('/edit_chore', methods=['POST'])
 def edit_chore():
@@ -2329,8 +2428,7 @@ def edit_chore():
         })
     except Exception as e:
         db.session.rollback()
-        log_activity('system_error', f"Error editing chore: {str(e)}")
-        return jsonify({'success': False, 'error': str(e)}), 400
+        return _unexpected_error(e, 400)
 
 @routes_bp.route('/settings/gotify/test', methods=['GET', 'POST'])
 def send_gotify_test():
@@ -2564,7 +2662,7 @@ def api_meal_planner():
         plan_for_week = _merge_meal_plan_with_recurring(full_stored_plan, normalized_recurring, week_start)
         return jsonify({'success': True, 'plan': plan_for_week, 'recurring': normalized_recurring})
     except Exception as exc:
-        return jsonify({'success': False, 'error': str(exc)}), 400
+        return _unexpected_error(exc, 400)
 
 
 @routes_bp.route('/api/meal_planner_suggestions', methods=['POST'])
@@ -2587,7 +2685,7 @@ def api_meal_planner_suggestions():
         log_activity('settings_updated', 'Meal planner suggestions were updated')
         return jsonify({'success': True, 'suggestions': cleaned})
     except Exception as exc:
-        return jsonify({'success': False, 'error': str(exc)}), 400
+        return _unexpected_error(exc, 400)
 
 
 @routes_bp.route('/api/meal_ingredients', methods=['GET', 'POST'])
@@ -2628,7 +2726,7 @@ def api_meal_ingredients():
         log_activity('settings_updated', 'Meal ingredients updated')
         return jsonify({'success': True, 'ingredients': cleaned})
     except Exception as exc:
-        return jsonify({'success': False, 'error': str(exc)}), 400
+        return _unexpected_error(exc, 400)
 
 
 @routes_bp.route('/api/meal_image', methods=['POST'])
@@ -2658,7 +2756,7 @@ def api_meal_image():
         AppSetting.set('meal_images_json', _json.dumps(images))
         return jsonify({'success': True, 'image_url': image_url})
     except Exception as exc:
-        return jsonify({'success': False, 'error': str(exc)}), 400
+        return _unexpected_error(exc, 400)
 
 
 @routes_bp.route('/api/meal_image_url', methods=['POST'])
@@ -2681,7 +2779,7 @@ def api_meal_image_url():
         AppSetting.set('meal_images_json', _json.dumps(images))
         return jsonify({'success': True, 'image_url': url})
     except Exception as exc:
-        return jsonify({'success': False, 'error': str(exc)}), 400
+        return _unexpected_error(exc, 400)
 
 
 @routes_bp.route('/api/meal_image/delete', methods=['POST'])
@@ -2701,7 +2799,7 @@ def api_meal_image_delete():
         AppSetting.set('meal_images_json', _json.dumps(images))
         return jsonify({'success': True})
     except Exception as exc:
-        return jsonify({'success': False, 'error': str(exc)}), 400
+        return _unexpected_error(exc, 400)
 
 
 @routes_bp.route('/api/meal_social', methods=['GET'])
@@ -2709,7 +2807,7 @@ def api_meal_social():
     try:
         return jsonify({'success': True, 'social': _get_meal_social()})
     except Exception as exc:
-        return jsonify({'success': False, 'error': str(exc)}), 400
+        return _unexpected_error(exc, 400)
 
 
 @routes_bp.route('/api/meal_comment', methods=['POST'])
@@ -2742,7 +2840,7 @@ def api_meal_comment():
         log_activity('settings_updated', f'Comment added on meal "{key}"', user_name=author)
         return jsonify({'success': True, 'comment': comment, 'social': store.get(key)})
     except Exception as exc:
-        return jsonify({'success': False, 'error': str(exc)}), 400
+        return _unexpected_error(exc, 400)
 
 
 @routes_bp.route('/api/meal_comment/delete', methods=['POST'])
@@ -2765,7 +2863,7 @@ def api_meal_comment_delete():
         _save_meal_social(store)
         return jsonify({'success': True, 'social': store.get(key, {'comments': [], 'votes': {}})})
     except Exception as exc:
-        return jsonify({'success': False, 'error': str(exc)}), 400
+        return _unexpected_error(exc, 400)
 
 
 @routes_bp.route('/api/meal_vote', methods=['POST'])
@@ -2794,7 +2892,7 @@ def api_meal_vote():
         _save_meal_social(store)
         return jsonify({'success': True, 'social': store.get(key, {'comments': [], 'votes': {}})})
     except Exception as exc:
-        return jsonify({'success': False, 'error': str(exc)}), 400
+        return _unexpected_error(exc, 400)
 
 
 @routes_bp.route('/api/meal_social/delete', methods=['POST'])
@@ -2809,7 +2907,7 @@ def api_meal_social_delete():
         _save_meal_social(store)
         return jsonify({'success': True})
     except Exception as exc:
-        return jsonify({'success': False, 'error': str(exc)}), 400
+        return _unexpected_error(exc, 400)
 
 
 @routes_bp.route('/api/shopping_list', methods=['GET', 'POST'])
@@ -2905,7 +3003,7 @@ def api_shopping_list():
         AppSetting.set('shopping_list_json', _json.dumps(payload))
         return jsonify({'success': True, 'checked': clean_checked, 'general': clean_general, 'hidden': clean_hidden, 'active': clean_active, 'meal_order': clean_meal_order, 'archived': clean_archived})
     except Exception as exc:
-        return jsonify({'success': False, 'error': str(exc)}), 400
+        return _unexpected_error(exc, 400)
 
 
 @routes_bp.route('/api/notes', methods=['GET', 'POST'])
@@ -2981,7 +3079,7 @@ def api_notes():
         AppSetting.set('notes_kanban_json', _json.dumps(payload))
         return jsonify({'success': True, 'columns': clean_cols, 'notes': clean_notes})
     except Exception as exc:
-        return jsonify({'success': False, 'error': str(exc)}), 400
+        return _unexpected_error(exc, 400)
 
 
 @routes_bp.route('/api/text_pads', methods=['GET', 'POST'])
@@ -3018,7 +3116,7 @@ def api_text_pads():
         AppSetting.set('text_pads_json', _json.dumps(clean_pads))
         return jsonify({'success': True, 'pads': clean_pads})
     except Exception as exc:
-        return jsonify({'success': False, 'error': str(exc)}), 400
+        return _unexpected_error(exc, 400)
 
 
 DASHBOARD_NOTE_COLORS = ('#fef08a', '#fecaca', '#bbf7d0', '#bfdbfe', '#e9d5ff', '#fed7aa')
@@ -3080,7 +3178,7 @@ def api_dashboard_notes():
         AppSetting.set('dashboard_notes_json', _json.dumps(clean_notes))
         return jsonify({'success': True, 'notes': clean_notes})
     except Exception as exc:
-        return jsonify({'success': False, 'error': str(exc)}), 400
+        return _unexpected_error(exc, 400)
 
 
 @routes_bp.route('/api/shopping_stores', methods=['GET', 'POST'])
@@ -3114,7 +3212,7 @@ def api_shopping_stores():
         log_activity('settings_updated', 'Shopping stores updated')
         return jsonify({'success': True, 'stores': cleaned})
     except Exception as exc:
-        return jsonify({'success': False, 'error': str(exc)}), 400
+        return _unexpected_error(exc, 400)
 
 
 import bcrypt
@@ -3875,11 +3973,25 @@ def complete_chore():
         if chore.completed:
             return jsonify({'success': False, 'already_completed': True, 'error': 'This chore is already completed'}), 409
 
-        chore.completed = True
-        # Store date_completed in the app's configured timezone
+        # Claim the row before awarding anything. Two taps used to both see
+        # it open and both add the points. The household lock covers the
+        # balance update; this update covers the flag itself.
         now_utc = datetime.now(timezone.utc)
         now_local = now_utc.astimezone(_app_timezone())
-        chore.date_completed = now_local.replace(tzinfo=None)  # Store as naive local time
+        claimed = Chore.query.filter(
+            Chore.id == chore.id,
+            Chore.completed.is_(False),
+        ).update(
+            {
+                Chore.completed: True,
+                Chore.date_completed: now_local.replace(tzinfo=None),
+            },
+            synchronize_session='fetch',
+        )
+        if not claimed:
+            db.session.rollback()
+            return jsonify({'success': False, 'already_completed': True, 'error': 'This chore is already completed'}), 409
+        db.session.refresh(chore)
 
         person = _person_for_assignment(chore.assigned_to_id, chore.assigned_to)
         if person and chore.assigned_to != person.name:
@@ -4010,11 +4122,7 @@ def complete_chore():
 
     except Exception as e:
         db.session.rollback()
-        log_activity('system_error', f"Error completing chore: {str(e)}")
-        return jsonify({
-            'success': False,
-            'error': str(e)
-        }), 400
+        return _unexpected_error(e, 400)
 
 @routes_bp.route('/undo_complete_chore', methods=['POST'])
 def undo_complete_chore():
@@ -4034,8 +4142,17 @@ def undo_complete_chore():
         awarded_points = not _chore_is_overdue(chore, completed_at) if completed_at else True
         reward_system = AppSetting.get_reward_system()
 
-        chore.completed = False
-        chore.date_completed = None
+        released = Chore.query.filter(
+            Chore.id == chore.id,
+            Chore.completed.is_(True),
+        ).update(
+            {Chore.completed: False, Chore.date_completed: None},
+            synchronize_session='fetch',
+        )
+        if not released:
+            db.session.rollback()
+            return jsonify({'success': False, 'error': 'Chore is not completed'}), 400
+        db.session.refresh(chore)
 
         person = _person_for_assignment(chore.assigned_to_id, chore.assigned_to)
         if person and chore.assigned_to != person.name:
@@ -4115,8 +4232,7 @@ def undo_complete_chore():
         })
     except Exception as e:
         db.session.rollback()
-        log_activity('system_error', f"Error undoing chore completion: {str(e)}")
-        return jsonify({'success': False, 'error': str(e)}), 400
+        return _unexpected_error(e, 400)
 
 @routes_bp.route('/add_person', methods=['POST'])
 def add_person():
@@ -4164,7 +4280,7 @@ def add_person():
     except Exception as e:
         db.session.rollback()
         print(f"[add_person] Exception: {e}")
-        return jsonify({'success': False, 'error': str(e)}), 500
+        return _unexpected_error(e)
 
 @routes_bp.route('/delete_person', methods=['POST'])
 def delete_person():
@@ -4188,7 +4304,7 @@ def delete_person():
     except Exception as e:
         db.session.rollback()
         print(f"[delete_person] Exception: {e}")
-        return jsonify({'success': False, 'error': str(e)}), 500
+        return _unexpected_error(e)
 
 @routes_bp.route('/activity_log')
 def activity_log():
@@ -4348,12 +4464,11 @@ def activity_log():
             reward_system=reward_system
         )
     except Exception as e:
-        log_activity('system_error', f"Error loading activity log: {str(e)}")
         # Always pass chart variables as empty to avoid template errors
         return render_template(
             'activity_log.html',
             activity_logs=[],
-            error=str(e),
+            error='The activity log could not be loaded.',
             activity_types=[],
             activity_users=[],
             current_type_filter='',
@@ -4609,7 +4724,7 @@ def api_notifications():
             'overdue_count': overdue_count,
         })
     except Exception as exc:
-        return jsonify({'success': False, 'error': str(exc)}), 400
+        return _unexpected_error(exc, 400)
 
 
 @routes_bp.route('/delete_reward', methods=['POST'])
@@ -4632,8 +4747,7 @@ def delete_reward():
     except Exception as e:
         db.session.rollback()
         print(f"[delete_reward] Exception: {e}")
-        log_activity('system_error', f"Error deleting reward: {str(e)}")
-        return jsonify({'success': False, 'error': str(e)}), 500
+        return _unexpected_error(e)
 
 
 
@@ -4762,7 +4876,7 @@ def award_bonus_points():
         })
 
     except Exception as e:
-        return jsonify({'success': False, 'message': str(e)}), 500
+        return _unexpected_error(e, key='message')
 
 @routes_bp.route('/log_quiz_result', methods=['POST'])
 def log_quiz_result():
@@ -4804,7 +4918,7 @@ def log_quiz_result():
         return jsonify({'success': True, 'message': 'Quiz result logged'})
 
     except Exception as e:
-        return jsonify({'success': False, 'message': str(e)}), 500
+        return _unexpected_error(e, key='message')
 
 @routes_bp.route('/add_chore', methods=['POST'])
 def add_chore():
@@ -4919,11 +5033,7 @@ def add_chore():
         
     except Exception as e:
         db.session.rollback()
-        log_activity('system_error', f"Error adding chore: {str(e)}")
-        return jsonify({
-            'success': False,
-            'error': str(e)
-        }), 400
+        return _unexpected_error(e, 400)
     
 @routes_bp.route('/upload_avatar/<int:person_id>', methods=['POST'])
 def upload_avatar(person_id):
@@ -5447,7 +5557,7 @@ def list_sounds():
     try:
         return jsonify({'success': True, 'sounds': _list_sound_entries()})
     except Exception as e:
-        return jsonify({'success': False, 'error': str(e)}), 500
+        return _unexpected_error(e)
 
 
 @routes_bp.route('/api/sounds/upload', methods=['POST'])
@@ -5509,7 +5619,7 @@ def delete_sound():
             return jsonify({'success': False, 'error': 'File not found'}), 404
         return jsonify({'success': True})
     except Exception as e:
-        return jsonify({'success': False, 'error': str(e)}), 500
+        return _unexpected_error(e)
 
 @routes_bp.route('/add_daily_chore', methods=['POST'])
 def add_daily_chore():
@@ -5565,11 +5675,7 @@ def add_daily_chore():
         })
     except Exception as e:
         db.session.rollback()
-        log_activity('system_error', f"Error adding daily chore: {str(e)}")
-        return jsonify({
-            'success': False,
-            'error': str(e)
-        }), 400
+        return _unexpected_error(e, 400)
 
 # --- EDIT DAILY CHORE ROUTE ---
 @routes_bp.route('/edit_daily_chore', methods=['POST'])
@@ -5609,8 +5715,7 @@ def edit_daily_chore():
         return jsonify({'success': True})
     except Exception as e:
         db.session.rollback()
-        log_activity('system_error', f"Error editing daily chore: {str(e)}")
-        return jsonify({'success': False, 'error': str(e)}), 400
+        return _unexpected_error(e, 400)
 
 # --- DELETE DAILY CHORE ROUTE ---
 @routes_bp.route('/delete_daily_chore', methods=['POST'])
@@ -5673,10 +5778,7 @@ def delete_daily_chore():
         
     except Exception as e:
         db.session.rollback()
-        error_msg = f"Error deleting daily chore: {str(e)}"
-        print(f"[delete_daily_chore] Exception: {error_msg}")
-        log_activity('system_error', error_msg)
-        return jsonify({'success': False, 'error': error_msg}), 500
+        return _unexpected_error(e)
 
 @routes_bp.route('/delete_chore', methods=['POST'])
 def delete_chore():
@@ -5757,39 +5859,12 @@ def delete_chore():
         
     except Exception as e:
         db.session.rollback()
-        error_msg = f"Error deleting chore: {str(e)}"
-        log_activity('system_error', error_msg)
-        return jsonify({'success': False, 'error': error_msg}), 500
+        return _unexpected_error(e)
 
 @routes_bp.route('/get_chores', methods=['GET'])
 def get_chores():
-    try:
-        # --- Gotify notification for reward added ---
-        gotify_notify_rewards_added = AppSetting.get('gotify_notify_rewards_added', 'false') == 'true'
-        gotify_url = AppSetting.get('gotify_url', '')
-        gotify_token = AppSetting.get('gotify_token', '')
-        if gotify_notify_rewards_added and gotify_url and gotify_token:
-            try:
-                msg = f"Reward '{title}' worth {points_required} points was added for {assigned_to}."
-                requests.post(
-                    f"{gotify_url.rstrip('/')}/message?token={gotify_token}",
-                    json={
-                        "title": "Reward Added",
-                        "message": msg,
-                        "priority": 4
-                    },
-                    timeout=5
-                )
-            except Exception as e:
-                print(f"[Gotify] Error sending reward added notification: {e}")
-
-        return redirect(url_for('routes.index'))
-    except Exception as e:
-        db.session.rollback()
-        error_msg = f"Error deleting reward: {str(e)}"
-        print(f"[delete_reward] Exception: {error_msg}")
-        log_activity('system_error', error_msg)
-        return jsonify({'success': False, 'error': error_msg}), 500
+    # The home page runs the daily chore reset. This route only sends people there.
+    return redirect(url_for('routes.index'))
 
 @routes_bp.route('/save_column_color', methods=['POST'])
 def save_column_color():
@@ -5819,8 +5894,7 @@ def save_column_color():
         
     except Exception as e:
         db.session.rollback()
-        log_activity('system_error', f"Error updating color: {str(e)}")
-        return jsonify({'success': False, 'error': str(e)}), 400
+        return _unexpected_error(e, 400)
 
 @routes_bp.route('/get_column_color/<int:person_id>', methods=['GET'])
 def get_column_color(person_id):
@@ -5838,7 +5912,7 @@ def get_column_color(person_id):
         })
         
     except Exception as e:
-        return jsonify({'success': False, 'error': str(e)}), 400
+        return _unexpected_error(e, 400)
 
 @routes_bp.route('/update_order', methods=['POST'])
 def update_order():
@@ -5868,8 +5942,7 @@ def update_order():
         
     except Exception as e:
         db.session.rollback()
-        log_activity('system_error', f"Error updating order: {str(e)}")
-        return jsonify({'success': False, 'error': str(e)}), 400
+        return _unexpected_error(e, 400)
 
 @routes_bp.route('/update_name', methods=['POST'])
 def update_name():
@@ -5919,8 +5992,7 @@ def update_name():
 
     except Exception as e:
         db.session.rollback()
-        log_activity('system_error', f"Error updating name: {str(e)}")
-        return jsonify({'success': False, 'error': str(e)}), 400
+        return _unexpected_error(e, 400)
 
 
 # ── Organise API ──────────────────────────────────────────────────────────────
@@ -6153,7 +6225,7 @@ def api_organise_create():
         return jsonify({'success': True, 'item': item.to_dict()})
     except Exception as exc:
         db.session.rollback()
-        return jsonify({'success': False, 'error': str(exc)}), 400
+        return _unexpected_error(exc, 400)
 
 
 @routes_bp.route('/api/organise/<int:item_id>', methods=['PUT'])
@@ -6237,7 +6309,7 @@ def api_organise_update(item_id):
         return jsonify({'success': True, 'item': item.to_dict()})
     except Exception as exc:
         db.session.rollback()
-        return jsonify({'success': False, 'error': str(exc)}), 400
+        return _unexpected_error(exc, 400)
 
 
 @routes_bp.route('/api/organise/<int:item_id>/photo', methods=['POST'])
@@ -6318,7 +6390,7 @@ def api_organise_move_to_archive(item_id):
         })
     except Exception as exc:
         db.session.rollback()
-        return jsonify({'success': False, 'error': str(exc)}), 400
+        return _unexpected_error(exc, 400)
 
 
 @routes_bp.route('/api/organise/<int:item_id>', methods=['DELETE'])
@@ -6338,7 +6410,7 @@ def api_organise_delete(item_id):
         return jsonify({'success': True, 'archived': True})
     except Exception as exc:
         db.session.rollback()
-        return jsonify({'success': False, 'error': str(exc)}), 400
+        return _unexpected_error(exc, 400)
 
 
 @routes_bp.route('/api/organise/<int:item_id>/restore', methods=['POST'])
@@ -6364,7 +6436,7 @@ def api_organise_restore(item_id):
         })
     except Exception as exc:
         db.session.rollback()
-        return jsonify({'success': False, 'error': str(exc)}), 400
+        return _unexpected_error(exc, 400)
 
 
 # ── Vehicle Service History API ───────────────────────────────────────────────
@@ -6438,7 +6510,7 @@ def api_vehicle_services_create(item_id):
         return jsonify({'success': True, 'service': svc.to_dict()})
     except Exception as exc:
         db.session.rollback()
-        return jsonify({'success': False, 'error': str(exc)}), 400
+        return _unexpected_error(exc, 400)
 
 
 @routes_bp.route('/api/organise/<int:item_id>/services/<int:service_id>', methods=['PUT'])
@@ -6498,7 +6570,7 @@ def api_vehicle_services_update(item_id, service_id):
         return jsonify({'success': True, 'service': svc.to_dict()})
     except Exception as exc:
         db.session.rollback()
-        return jsonify({'success': False, 'error': str(exc)}), 400
+        return _unexpected_error(exc, 400)
 
 
 @routes_bp.route('/api/organise/<int:item_id>/services/<int:service_id>', methods=['DELETE'])
@@ -6518,7 +6590,7 @@ def api_vehicle_services_delete(item_id, service_id):
         return jsonify({'success': True})
     except Exception as exc:
         db.session.rollback()
-        return jsonify({'success': False, 'error': str(exc)}), 400
+        return _unexpected_error(exc, 400)
 
 @routes_bp.route('/reset_points', methods=['POST'])
 def reset_points():
@@ -6568,8 +6640,7 @@ def reset_points():
         
     except Exception as e:
         db.session.rollback()
-        log_activity('system_error', f"Error resetting points: {str(e)}")
-        return jsonify({'success': False, 'error': str(e)}), 400
+        return _unexpected_error(e, 400)
 
 
 def _parse_minute_delta(raw):
@@ -6640,8 +6711,7 @@ def adjust_tech_time():
         })
     except Exception as e:
         db.session.rollback()
-        log_activity('system_error', f"Error adjusting tech time: {str(e)}")
-        return jsonify({'success': False, 'error': str(e)}), 400
+        return _unexpected_error(e, 400)
     
 @routes_bp.route('/complete_reward', methods=['POST'])
 def complete_reward():
@@ -6743,8 +6813,7 @@ def complete_reward():
         
     except Exception as e:
         db.session.rollback()
-        log_activity('system_error', f"Error completing reward: {str(e)}")
-        return jsonify({'success': False, 'error': str(e)}), 400
+        return _unexpected_error(e, 400)
 
 @routes_bp.route('/chore_history')
 def chore_history():
@@ -6898,7 +6967,7 @@ def edit_reward_image():
         return jsonify({'success': True})
     except Exception as e:
         db.session.rollback()
-        return jsonify({'success': False, 'error': str(e)}), 400
+        return _unexpected_error(e, 400)
 
 
 @routes_bp.route('/edit_reward', methods=['POST'])
@@ -6931,7 +7000,7 @@ def edit_reward():
         return jsonify({'success': True})
     except Exception as e:
         db.session.rollback()
-        return jsonify({'success': False, 'error': str(e)}), 400
+        return _unexpected_error(e, 400)
 
 
 # Granular edits used by the write API key. The page still saves a whole meal

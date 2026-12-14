@@ -340,7 +340,7 @@
                 : '';
             return `
                 <div class="cr-ss-person-card">
-                    <img class="cr-ss-person-avatar" src="${p.avatar}" alt="" style="border-color:${p.color || '#fff'};">
+                    <img class="cr-ss-person-avatar" src="${escapeHtml(p.avatar || '')}" alt="" style="border-color:${escapeHtml(p.color || '#fff')};">
                     <div class="cr-ss-person-info">
                         <div class="cr-ss-person-name">${escapeHtml(p.name)}</div>
                         ${techLine}

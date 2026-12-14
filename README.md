@@ -149,6 +149,8 @@ environment:
 
 The session cookie is HttpOnly and SameSite=Lax. It is marked Secure when the browser is on HTTPS (`X-Forwarded-Proto: https` from Caddy or Cloudflare). `CR_COOKIE_SECURE=1` forces Secure, and `CR_COOKIE_SECURE=0` leaves it off for a plain `http://` LAN address.
 
+PIN and API-key rate limits follow the address that actually connected. A client-supplied `X-Forwarded-For` or `CF-Connecting-IP` is ignored unless that connection comes from a private or local proxy (Caddy or cloudflared on the same machine or Docker network). In that case the limit uses the last `X-Forwarded-For` entry, which is the client the proxy saw. Set `CR_TRUST_PROXY=1` only when the proxy overwrites `CF-Connecting-IP` or `X-Real-IP`, such as Cloudflare in front of a public address, so each visitor is counted separately.
+
 If the site is reachable on the internet, put Cloudflare Access in front of it (email one-time PIN, allow-list of family emails) as a second layer. The app PIN is still the lock inside the house.
 
 ### Read-only API key

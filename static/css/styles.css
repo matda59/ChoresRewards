@@ -1,3 +1,5 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap');
+
 /* =============================================
    IMPROVEMENT STYLES: greeting, progress, balance, all-done, tap targets
    ============================================= */
@@ -738,9 +740,6 @@ body.nav-measuring .org-list-wrap {
         gap: 4px;
     }
 }
-/* Import Lato font from Google Fonts */
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap');
-
 /* Enhanced Rewards Section Styles */
 .rewards-section {
     padding: 1.5rem;
@@ -11730,5 +11729,64 @@ body.dash-layout-dragging {
     .play-shape-btn.is-wrong,
     .play-confetti {
         animation: none;
+    }
+}
+
+/* Phones and tablets: stay inside the screen, clear the notch, and keep taps usable. */
+html {
+    overflow-x: clip;
+}
+body {
+    overflow-x: clip;
+    /* Left inset stays with the side-nav rules (70px, or 8px when collapsed). */
+    padding-right: env(safe-area-inset-right);
+    padding-bottom: env(safe-area-inset-bottom);
+}
+#adult-pin-overlay {
+    width: 100% !important;
+    height: 100% !important;
+    max-width: 100%;
+    padding: 16px;
+    box-sizing: border-box;
+}
+#adult-pin-box,
+.auth-pin-card {
+    width: min(420px, calc(100vw - 32px));
+    max-width: calc(100vw - 32px);
+    box-sizing: border-box;
+}
+#adult-pin-input,
+.auth-pin-input {
+    min-height: 48px;
+    max-width: 100%;
+}
+#adult-pin-overlay button,
+#quiz-modal button {
+    min-height: 44px;
+}
+.dash-tile-min {
+    width: 44px;
+    height: 44px;
+}
+.settings-nav a {
+    min-height: 44px;
+}
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+    outline: 2px solid #38bdf8;
+    outline-offset: 2px;
+}
+@media (max-width: 700px) {
+    .settings-layout {
+        margin: 0.5rem;
+    }
+    .gcal-week-grid {
+        grid-template-columns: repeat(7, minmax(104px, 1fr));
+    }
+    #toast-container {
+        top: max(8px, env(safe-area-inset-top)) !important;
     }
 }

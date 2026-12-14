@@ -273,8 +273,10 @@
         }
         @media (max-width: 640px) {
             .person-btn-group, .edit-person-btn-group { flex-direction: column; }
-            .person-btn, .edit-btn, .delete-btn, .save-btn, .cancel-btn { width: 100%; margin-bottom: 0.4rem; }
+            .person-btn, .edit-btn, .delete-btn, .save-btn, .cancel-btn { width: 100%; margin-bottom: 0.4rem; min-height: 44px; }
             .actions-cell { flex-direction: column; }
+            .settings-nav a { min-height: 44px; padding: 0.55rem 0.75rem; }
+            .settings-content { padding: 1rem 0.75rem 2rem; }
         }
 
         /* Avatar upload styles */
@@ -1598,8 +1600,8 @@
         </div>
         <div class="auth-pin-card">
             <p class="auth-pin-hint">Enter PIN to continue</p>
-            <input id="master-pin-input" type="password" inputmode="numeric" pattern="[0-9]*"
-                   maxlength="4" placeholder="••••" autocomplete="off" class="auth-pin-input">
+            <input id="master-pin-input" type="password" inputmode="text" autocomplete="current-password"
+                   maxlength="64" placeholder="••••" class="auth-pin-input">
             <div id="master-pin-error" class="auth-pin-error"></div>
             <button id="master-pin-submit" class="auth-pin-submit">Unlock</button>
         </div>
@@ -1870,10 +1872,10 @@ function setPersonPin(personId) {
     <div id="adult-pin-box" style="background:var(--cr-modal-surface); border-radius:16px; padding:32px 28px; min-width:300px; text-align:center; box-shadow:0 8px 40px rgba(0,0,0,0.5);">
         <div style="font-size:2.5em; margin-bottom:10px;">🔒</div>
         <h3 style="color:var(--cr-text-primary); margin:0 0 6px; font-size:1.3em;">Adult Mode</h3>
-        <p style="color:var(--cr-text-secondary); margin:0 0 20px; font-size:0.9em;">Enter your 4-digit PIN</p>
+        <p style="color:var(--cr-text-secondary); margin:0 0 20px; font-size:0.9em;">Enter your PIN</p>
         <form id="adult-pin-form" autocomplete="off">
-            <input id="adult-pin-input" type="password" inputmode="numeric" pattern="[0-9]*"
-                   maxlength="4" placeholder="••••"
+            <input id="adult-pin-input" type="password" inputmode="text" autocomplete="current-password"
+                   maxlength="64" placeholder="••••"
                    style="width:120px; font-size:2em; text-align:center; letter-spacing:8px; padding:10px; border:2px solid var(--cr-subtle-panel-border); border-radius:10px; background:var(--cr-subtle-panel); color:var(--cr-text-primary); outline:none;">
         </form>
         <p id="adult-pin-error" style="color:#f87171; min-height:1.4em; margin-top:12px; font-size:0.9em;"></p>

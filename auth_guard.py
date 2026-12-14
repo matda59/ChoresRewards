@@ -16,6 +16,7 @@ files, or run the daily chore reset.
 
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import re
@@ -507,12 +508,57 @@ def _api_key_matches(presented, expected):
     )
 
 
+def _ip_address_ok(value):
+    if not value or len(value) > 200:
+        return False
+    try:
+        ipaddress.ip_address(value.split('%', 1)[0])
+    except ValueError:
+        return False
+    return True
+
+
+def _proxy_peer_is_local(ip):
+    """True for loopback, private, and link-local peers such as Caddy on the LAN."""
+    if not _ip_address_ok(ip):
+        return False
+    try:
+        addr = ipaddress.ip_address(ip.split('%', 1)[0])
+    except ValueError:
+        return False
+    return addr.is_private or addr.is_loopback or addr.is_link_local
+
+
+def client_ip():
+    """Address used for PIN and API-key rate limits.
+
+    A browser can send any X-Forwarded-For or CF-Connecting-IP. Those headers
+    are only trusted when the TCP peer is a local proxy, or when
+    ``CR_TRUST_PROXY=1`` says the proxy overwrites them. Otherwise the limit
+    follows ``request.remote_addr``, so rotating a header cannot reset it.
+
+    Behind one local proxy the last X-Forwarded-For entry is the client that
+    proxy actually saw. The first entry is whatever the client typed.
+    """
+    remote = (request.remote_addr or '').strip()
+    mode = (os.environ.get('CR_TRUST_PROXY') or '').strip().lower()
+    explicit = mode in ('1', 'true', 'yes', 'on')
+    if not explicit and not _proxy_peer_is_local(remote):
+        return (remote or '0.0.0.0')[:200]
+    if explicit:
+        for header in ('CF-Connecting-IP', 'X-Real-IP'):
+            value = (request.headers.get(header) or '').split(',')[0].strip()
+            if _ip_address_ok(value):
+                return value[:200]
+    forwarded = request.headers.get('X-Forwarded-For') or ''
+    parts = [part.strip() for part in forwarded.split(',') if part.strip()]
+    if parts and _ip_address_ok(parts[-1]):
+        return parts[-1][:200]
+    return (remote or '0.0.0.0')[:200]
+
+
 def _api_key_client_ip():
-    for header in ('CF-Connecting-IP', 'X-Real-IP', 'X-Forwarded-For'):
-        value = (request.headers.get(header) or '').split(',')[0].strip()
-        if value:
-            return value[:200]
-    return (request.remote_addr or '0.0.0.0')[:200]
+    return client_ip()
 
 
 def _api_key_attempt_path():
@@ -735,6 +781,10 @@ def install_auth(app):
     @app.after_request
     def _keep_family_responses_private(response):
         _audit_api_key_write(response)
+        response.headers.setdefault('X-Content-Type-Options', 'nosniff')
+        response.headers.setdefault('X-Frame-Options', 'SAMEORIGIN')
+        response.headers.setdefault('Referrer-Policy', 'same-origin')
+        response.headers.setdefault('Permissions-Policy', 'camera=(), microphone=(), geolocation=()')
         path = normalise_path(request.path).lower()
         if path.startswith('/static/') and not path.startswith('/static/uploads/'):
             return response
@@ -742,5 +792,4 @@ def install_auth(app):
             return response
         response.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
         response.headers['Pragma'] = 'no-cache'
-        response.headers.setdefault('X-Content-Type-Options', 'nosniff')
         return response

@@ -57,7 +57,7 @@
         <meta http-equiv="Pragma" content="no-cache">
         <meta http-equiv="Expires" content="0">
         <title>ChoresRewards</title>
-        <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}?v=20261214a">
+        <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}?v=20261214b">
         <!-- Add Font Awesome for icons -->
         <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
                 <script src="{{ url_for('static', filename='js/auth.js') }}"></script>
@@ -511,7 +511,7 @@ window.addEventListener('DOMContentLoaded', function() {
 <script src="{{ url_for('static', filename='js/section_views.js') }}?v=20261214a"></script>
 <script src="{{ url_for('static', filename='js/screensaver.js') }}?v=20261205a"></script>
 <!-- Toast container for notifications -->
-<div id="toast-container" style="position:fixed;top:24px;right:24px;z-index:99999;display:flex;flex-direction:column;gap:12px;"></div>
+<div id="toast-container" style="position:fixed;top:max(12px, env(safe-area-inset-top));left:12px;right:12px;z-index:99999;display:flex;flex-direction:column;gap:12px;align-items:flex-end;pointer-events:none;"></div>
 <!-- Now moved below the main heading -->
 <!-- Person Picker Login Overlay -->
 <div id="pin-overlay" class="auth-overlay">
@@ -524,8 +524,8 @@ window.addEventListener('DOMContentLoaded', function() {
         </div>
         <div class="auth-pin-card">
             <p class="auth-pin-hint">Enter PIN to continue</p>
-            <input id="master-pin-input" type="password" inputmode="numeric" pattern="[0-9]*"
-                   maxlength="4" placeholder="••••" autocomplete="off" class="auth-pin-input">
+            <input id="master-pin-input" type="password" inputmode="text" autocomplete="current-password"
+                   maxlength="64" placeholder="••••" class="auth-pin-input">
             <div id="master-pin-error" class="auth-pin-error"></div>
             <button id="master-pin-submit" class="auth-pin-submit">Unlock</button>
         </div>
@@ -1012,10 +1012,10 @@ window.addEventListener('DOMContentLoaded', function() {
         <div id="adult-pin-box" style="background:var(--cr-modal-surface); border-radius:16px; padding:32px 28px; min-width:300px; text-align:center; box-shadow:0 8px 40px rgba(0,0,0,0.5);">
             <div style="font-size:2.5em; margin-bottom:10px;">🔒</div>
             <h3 style="color:var(--cr-text-primary); margin:0 0 6px; font-size:1.3em;">Adult Mode</h3>
-            <p style="color:var(--cr-text-secondary); margin:0 0 20px; font-size:0.9em;">Enter your 4-digit PIN</p>
+            <p style="color:var(--cr-text-secondary); margin:0 0 20px; font-size:0.9em;">Enter your PIN</p>
             <form id="adult-pin-form" autocomplete="off">
-                <input id="adult-pin-input" type="password" inputmode="numeric" pattern="[0-9]*"
-                       maxlength="4" placeholder="••••"
+                <input id="adult-pin-input" type="password" inputmode="text" autocomplete="current-password"
+                       maxlength="64" placeholder="••••"
                        style="width:120px; font-size:2em; text-align:center; letter-spacing:8px; padding:10px; border:2px solid var(--cr-subtle-panel-border); border-radius:10px; background:var(--cr-subtle-panel); color:var(--cr-text-primary); outline:none;">
             </form>
             <p id="adult-pin-error" style="color:#f87171; min-height:1.4em; margin-top:12px; font-size:0.9em;"></p>
@@ -8392,19 +8392,6 @@ function initializeAudio() {
     }
 }
 
-/* PIN check function removed as PIN setup moved to setup wizard */
-// function checkPin() {
-//     const pinInput = document.getElementById('pin-input').value;
-//     if (pinInput === '3701') {
-//         localStorage.setItem('isAuthenticated', 'true');
-//         document.getElementById('pin-error').style.display = 'none';
-//         document.getElementById('pin-overlay').style.display = 'none';
-//         document.getElementById('site-content').style.display = 'block';
-//     } else {
-//         document.getElementById('pin-error').style.display = 'block';
-//     }
-// }
-
 // Theme removed — dark mode only
 
 // Add chore function
@@ -8562,7 +8549,7 @@ function injectNewChoreCard(resp, formData) {
         <button class="btn-delete-chore-sm" onclick="confirmDeleteChore(${resp.chore_id}, ${isDaily})" aria-label="Delete chore"><i class="fas fa-times"></i></button>
         <span class="chore-points-badge" style="position:absolute;top:6px;left:6px;margin-left:0;" title="Points for this chore">${pointsHtml}</span>
         <div class="chore-header">
-            <span class="chore-icon">${formData.icon || _getChoreIcon(formData.title)}</span>
+            <span class="chore-icon">${_escapeHtml(formData.icon || _getChoreIcon(formData.title))}</span>
             <span class="chore-title">${_escapeHtml(formData.title)}</span>
         </div>
         <div class="chore-meta">
