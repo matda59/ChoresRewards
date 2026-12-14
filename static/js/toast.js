@@ -18,9 +18,11 @@ function showToast(messageOrOptions, type = 'info', duration = 3500, actionText 
         toastContainer = document.createElement('div');
         toastContainer.id = 'toast-container';
         toastContainer.style.position = 'fixed';
-        toastContainer.style.top = '24px';
-        toastContainer.style.right = '24px';
+        toastContainer.style.top = 'max(12px, env(safe-area-inset-top))';
+        toastContainer.style.left = '12px';
+        toastContainer.style.right = '12px';
         toastContainer.style.zIndex = '99999';
+        toastContainer.style.alignItems = 'stretch';
         toastContainer.style.display = 'flex';
         toastContainer.style.flexDirection = 'column';
         toastContainer.style.gap = '10px';
@@ -31,8 +33,10 @@ function showToast(messageOrOptions, type = 'info', duration = 3500, actionText 
     const toast = document.createElement('div');
     toast.className = `toast toast-${type}`;
     toast.style.pointerEvents = 'auto';
-    toast.style.minWidth = '220px';
-    toast.style.maxWidth = '400px';
+    toast.style.minWidth = '0';
+    toast.style.maxWidth = '420px';
+    toast.style.width = '100%';
+    toast.style.marginLeft = 'auto';
     toast.style.padding = '12px 18px';
     toast.style.borderRadius = '10px';
     toast.style.display = 'flex';
@@ -67,7 +71,12 @@ function showToast(messageOrOptions, type = 'info', duration = 3500, actionText 
     contentDiv.style.display = 'flex';
     contentDiv.style.alignItems = 'center';
     contentDiv.style.gap = '10px';
-    contentDiv.innerHTML = `${iconMap[type] || iconMap.info} <span>${message}</span>`;
+    const icon = document.createElement('span');
+    icon.innerHTML = iconMap[type] || iconMap.info;
+    const text = document.createElement('span');
+    text.textContent = message == null ? '' : String(message);
+    contentDiv.appendChild(icon);
+    contentDiv.appendChild(text);
     toast.appendChild(contentDiv);
 
     let dismissTimer = null;

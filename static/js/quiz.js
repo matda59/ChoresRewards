@@ -21,6 +21,21 @@ function sameOrder(left, right) {
   return true;
 }
 
+function safeQuizMediaUrl(value) {
+  const text = String(value || '').trim();
+  if (!text || /[\s"'<>]/.test(text)) return '';
+  const lower = text.toLowerCase();
+  if (lower.startsWith('javascript:') || lower.startsWith('data:')) return '';
+  if (text.startsWith('/') && !text.startsWith('//')) return text;
+  try {
+    const url = new URL(text, window.location.origin);
+    if (url.protocol === 'http:' || url.protocol === 'https:') return url.href;
+  } catch (e) {
+    return '';
+  }
+  return '';
+}
+
 function shuffledDifferentFromOriginal(items) {
   if (!Array.isArray(items)) return [];
   if (items.length < 2) return [...items];
@@ -120,16 +135,25 @@ function showQuizModal(personId, onResult) {
         <div id="quiz-question" style="margin-bottom:1em;font-size:1.1em;"></div>
         <div id="quiz-media" style="margin-bottom:1em;"></div>
         <div id="quiz-choices" style="display:flex;flex-direction:column;gap:0.7em;"></div>
-        <button id="quiz-skip" style="margin-top:1.2em;background:#eee;color:#222;border:none;padding:0.7em 1.5em;border-radius:8px;cursor:pointer;font-weight:600;">Skip (smaller bonus)</button>
+        <button id="quiz-skip" style="margin-top:1.2em;background:#eee;color:#222;border:none;min-height:44px;padding:0.7em 1.5em;border-radius:8px;cursor:pointer;font-weight:600;">Skip (smaller bonus)</button>
       </div>
     `;
     document.body.appendChild(modal);
     // Fill in question
     document.getElementById('quiz-question').textContent = question.question;
-    // Media
+    // Media. Build the image in the DOM so a question path cannot break out of the tag.
     const mediaDiv = document.getElementById('quiz-media');
+    const mediaUrl = safeQuizMediaUrl(question.image || question.sound);
     if (question.type === 'animal_image' || question.type === 'landmark') {
-        mediaDiv.innerHTML = `<img src="${question.image}" alt="quiz" style="max-width:180px;border-radius:12px;box-shadow:0 2px 8px #bbb;">`;
+        if (mediaUrl) {
+            const img = document.createElement('img');
+            img.src = mediaUrl;
+            img.alt = 'quiz';
+            img.style.maxWidth = '180px';
+            img.style.borderRadius = '12px';
+            img.style.boxShadow = '0 2px 8px #bbb';
+            mediaDiv.appendChild(img);
+        }
     } else if (question.type === 'animal_sound') {
         // Custom big play button, no duration/volume
         mediaDiv.innerHTML = `
@@ -138,7 +162,7 @@ function showQuizModal(personId, onResult) {
           </button>
         `;
         const playBtn = mediaDiv.querySelector('#quiz-big-play');
-        let audio = new Audio(question.sound);
+        let audio = new Audio(mediaUrl || '');
         playBtn.onclick = () => {
             audio.currentTime = 0;
             audio.play();
@@ -161,7 +185,7 @@ function showQuizModal(personId, onResult) {
         onResult(choice === question.answer);
       };
       const img = document.createElement('img');
-      img.src = choice;
+      img.src = safeQuizMediaUrl(choice);
       img.alt = 'animal';
       img.style = 'width:90px;height:90px;object-fit:cover;border-radius:16px;box-shadow:0 2px 8px #bbb;transition:transform 0.1s;';
       img.onmouseover = () => { img.style.transform = 'scale(1.08)'; };
@@ -173,7 +197,7 @@ function showQuizModal(personId, onResult) {
     choices.forEach(choice => {
       const btn = document.createElement('button');
       btn.textContent = choice;
-      btn.style = 'background:#4CAF50;color:#fff;border:none;padding:0.7em 1.5em;border-radius:8px;cursor:pointer;font-weight:600;';
+      btn.style = 'background:#4CAF50;color:#fff;border:none;min-height:44px;padding:0.7em 1.5em;border-radius:8px;cursor:pointer;font-weight:600;';
       btn.onclick = () => {
         document.body.removeChild(modal);
         onResult(choice === question.answer);

@@ -22,6 +22,7 @@ COPY telemetry.py .
 COPY extensions.py .
 COPY routes.py .
 COPY quiz_questions.py .
+COPY quiz_challenge.py .
 
 # Copy routes package, static and templates directories
 COPY routes /app/routes/

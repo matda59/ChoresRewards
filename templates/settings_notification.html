@@ -281,10 +281,10 @@
         <div id="adult-pin-box" style="background:var(--cr-modal-surface); border-radius:16px; padding:32px 28px; min-width:300px; text-align:center; box-shadow:0 8px 40px rgba(0,0,0,0.5);">
             <div style="font-size:2.5em; margin-bottom:10px;">🔒</div>
             <h3 style="color:var(--cr-text-primary); margin:0 0 6px; font-size:1.3em;">Adult Mode</h3>
-            <p style="color:var(--cr-text-secondary); margin:0 0 20px; font-size:0.9em;">Enter your 4-digit PIN</p>
+            <p style="color:var(--cr-text-secondary); margin:0 0 20px; font-size:0.9em;">Enter your PIN</p>
             <form id="adult-pin-form" autocomplete="off">
-                <input id="adult-pin-input" type="password" inputmode="numeric" pattern="[0-9]*"
-                       maxlength="4" placeholder="••••"
+                <input id="adult-pin-input" type="password" inputmode="text" autocomplete="current-password"
+                       maxlength="64" placeholder="••••"
                        style="width:120px; font-size:2em; text-align:center; letter-spacing:8px; padding:10px; border:2px solid var(--cr-subtle-panel-border); border-radius:10px; background:var(--cr-subtle-panel); color:var(--cr-text-primary); outline:none;">
             </form>
             <p id="adult-pin-error" style="color:#f87171; min-height:1.4em; margin-top:12px; font-size:0.9em;"></p>
