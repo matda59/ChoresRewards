@@ -14,6 +14,17 @@
         })();
         </script>
         <script>
+        // Same low-power check as the screensaver, before the first paint.
+        // 3 GB or under, or two cores or under: the Blaupunkt-class board.
+        (function () {
+            var mem = navigator.deviceMemory;
+            var cores = navigator.hardwareConcurrency;
+            var lite = (typeof mem === 'number' && mem > 0 && mem <= 3)
+                || (typeof cores === 'number' && cores > 0 && cores <= 2);
+            if (lite) document.documentElement.classList.add('cr-lite');
+        })();
+        </script>
+        <script>
         // Hide every section except the one in the hash before first paint.
         // section_views.js then takes the hidden ones out of the document.
         (function () {
@@ -57,7 +68,7 @@
         <meta http-equiv="Pragma" content="no-cache">
         <meta http-equiv="Expires" content="0">
         <title>ChoresRewards</title>
-        <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}?v=20261214b">
+        <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}?v=20261215a">
         <!-- Add Font Awesome for icons -->
         <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
                 <script src="{{ url_for('static', filename='js/auth.js') }}"></script>
@@ -509,7 +520,7 @@ window.addEventListener('DOMContentLoaded', function() {
 {% include 'fragments/side_nav.html' %}
 <script src="{{ url_for('static', filename='js/side_nav.js') }}"></script>
 <script src="{{ url_for('static', filename='js/section_views.js') }}?v=20261214a"></script>
-<script src="{{ url_for('static', filename='js/screensaver.js') }}?v=20261205a"></script>
+<script src="{{ url_for('static', filename='js/screensaver.js') }}?v=20261215a"></script>
 <!-- Toast container for notifications -->
 <div id="toast-container" style="position:fixed;top:max(12px, env(safe-area-inset-top));left:12px;right:12px;z-index:99999;display:flex;flex-direction:column;gap:12px;align-items:flex-end;pointer-events:none;"></div>
 <!-- Now moved below the main heading -->
@@ -1437,8 +1448,7 @@ window.addEventListener('DOMContentLoaded', function() {
             border-radius: 14px;
             padding: 14px 16px;
             cursor: pointer;
-            transition: transform 0.15s;
-            will-change: transform;
+            transition: opacity 0.12s linear;
         }
         .dashboard-card:hover { transform: translateY(-2px); }
         .dashboard-card-photos,
@@ -1586,8 +1596,7 @@ window.addEventListener('DOMContentLoaded', function() {
             overflow: hidden;
             box-sizing: border-box;
             transform: rotate(var(--tilt, -1deg));
-            transition: transform 0.15s;
-            will-change: transform;
+            transition: transform 0.15s linear;
         }
         .dash-sticky-note:hover { transform: rotate(0deg); z-index: 1; }
         .dash-sticky-note.dash-sticky-note-resizing {
@@ -6999,7 +7008,7 @@ function deleteReward(rewardId) {
                 {% endfor %}
             </div>
 
-            <h4 class="chores-to-do-header" style="text-align:center !important; font-size:0.68rem !important; font-weight:700 !important; letter-spacing:0.15em !important; text-transform:uppercase !important; color:rgba(0,0,0,0.38) !important; margin:10px 0 4px !important; padding:0 !important;">CHORES</h4>
+            <h4 class="chores-to-do-header">CHORES</h4>
             
             <!-- First, display pending (incomplete) chores at the top -->
             {% if filtered_incomplete_chores %}
@@ -9782,6 +9791,7 @@ function confirmEditName() {
     100% { transform: translateY(100vh) scaleX(0.8) rotate(-20deg); opacity: 0; }
 }
 </style>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/kiosk.css') }}?v=20261215a">
 <script>
 let pendingDeleteChoreId = null;
 let pendingDeleteChoreIsDaily = false;

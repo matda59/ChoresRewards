@@ -49,9 +49,22 @@
         return { loop: false, holdMs: clipMs + 1500, waitForEnd: true, known: true };
     }
 
+    // Same check the screensaver uses before it spends frames on a slow tablet.
+    // deviceMemory is rounded to a power of two (2 or 4). Two cores or 3 GB
+    // and under counts as the Blaupunkt class of board.
+    function isLowPowerDevice(nav) {
+        const src = nav || {};
+        const mem = src.deviceMemory;
+        if (typeof mem === 'number' && mem > 0 && mem <= 3) return true;
+        const cores = src.hardwareConcurrency;
+        if (typeof cores === 'number' && cores > 0 && cores <= 2) return true;
+        return false;
+    }
+
     return {
         resolveMotion: resolveMotion,
-        videoPlaybackPlan: videoPlaybackPlan
+        videoPlaybackPlan: videoPlaybackPlan,
+        isLowPowerDevice: isLowPowerDevice
     };
 });
 
@@ -60,6 +73,10 @@
 
     if (typeof document === 'undefined' || typeof window === 'undefined') return;
     if (window.ChoresScreensaver) return;
+
+    if (window.ScreensaverLogic && window.ScreensaverLogic.isLowPowerDevice(navigator)) {
+        document.documentElement.classList.add('cr-lite');
+    }
 
     const CONFIG_URL = '/api/screensaver/config';
     const CHORE_SUMMARY_URL = '/api/screensaver/chore_summary';
@@ -100,16 +117,12 @@
         const link = document.createElement('link');
         link.id = 'cr-screensaver-css';
         link.rel = 'stylesheet';
-        link.href = '/static/css/screensaver.css?v=20261205a';
+        link.href = '/static/css/screensaver.css?v=20261215a';
         document.head.appendChild(link);
     }
 
     function lowPowerDevice() {
-        const mem = navigator.deviceMemory;
-        if (typeof mem === 'number' && mem > 0 && mem <= 3) return true;
-        const cores = navigator.hardwareConcurrency;
-        if (typeof cores === 'number' && cores > 0 && cores <= 2) return true;
-        return false;
+        return window.ScreensaverLogic.isLowPowerDevice(navigator);
     }
 
     function liteMode() {
@@ -128,6 +141,9 @@
     }
 
     function applyOverlayMode() {
+        // Lite is the screensaver setting or the same low-power check.
+        // The class turns off infinite motion on the kitchen screen.
+        document.documentElement.classList.toggle('cr-lite', liteMode() || lowPowerDevice());
         if (!overlayEl) return;
         overlayEl.classList.toggle('cr-ss-lite', liteMode());
         overlayEl.classList.toggle('cr-ss-simple', simpleMotion());
