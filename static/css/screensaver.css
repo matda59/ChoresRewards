@@ -274,3 +274,41 @@ body.cr-screensaver-active #site-content {
 @media (max-width: 640px) {
     .cr-ss-overlay-info { bottom: 8vh; }
 }
+
+/* Blaupunkt BPSMTFDCAL is 15.6" 1920×1080 (landscape chassis, portrait stand).
+   At 160 dpi the CSS viewport is the full panel, so the clock copy has to
+   be large enough to read from the kitchen. No blur, no extra shadow. */
+@media (min-width: 1800px) and (max-width: 2000px) and (min-height: 900px) and (max-height: 1200px),
+       (min-width: 1000px) and (max-width: 1200px) and (min-height: 1700px) and (max-height: 2100px) {
+    .cr-ss-date { font-size: 1.85rem; }
+    .cr-ss-hint { font-size: 1.2rem; letter-spacing: 0.06em; }
+    .cr-ss-person-card {
+        min-width: 240px;
+        padding: 0.75em 1.1em;
+        gap: 0.75rem;
+    }
+    .cr-ss-person-avatar { width: 64px; height: 64px; }
+    .cr-ss-person-name { font-size: 1.45rem; }
+    .cr-ss-person-tech { font-size: 1.15rem; }
+    .cr-ss-person-chores,
+    .cr-ss-person-done { font-size: 1.1rem; max-width: 280px; }
+    .cr-ss-events { min-width: 260px; padding: 0.8em 1.1em; }
+    .cr-ss-events-title { font-size: 1rem; }
+    .cr-ss-events li { font-size: 1.1rem; }
+}
+
+/* Lite mode drops the bottom gradient. A solid chip behind the copy stays
+   readable on a bright photo and is one rectangle, not a full-screen paint. */
+#cr-screensaver-overlay.cr-ss-lite .cr-ss-overlay-info {
+    width: fit-content;
+    max-width: min(1100px, 94vw);
+    margin-left: auto;
+    margin-right: auto;
+    padding: 0.7rem 1.3rem 0.95rem;
+    background: rgba(0, 0, 0, 0.62);
+    border-radius: 18px;
+}
+#cr-screensaver-overlay.cr-ss-lite.cr-ss-visible .cr-ss-hint {
+    transition: none;
+    opacity: 1;
+}

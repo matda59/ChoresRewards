@@ -1,0 +1,408 @@
+/* Kitchen kiosk — Blaupunkt Smart Family Digital Calendar (BPSMTFDCAL / BPSDC01).
+   15.6" 1920×1080, chassis 429×286 mm, mounted landscape. The stand also
+   rotates to portrait. A 160 dpi WebView uses the full 1920×1080 CSS
+   viewport; a 240 dpi build is about 1280×720. Phone rules stay in
+   styles.css (max-width 600–700). This file only matches those panels.
+
+   Cheap paint only: solid fills, opacity, and transform. No filter effects.
+   Pressed controls change opacity. Motion that loops is turned off when
+   the page is in lite mode (html.cr-lite). */
+
+/* 1920×1080 landscape, 1080×1920 portrait, 1280×720, 720×1280. */
+@media (min-width: 1800px) and (max-width: 2000px) and (min-height: 900px) and (max-height: 1200px),
+       (min-width: 1000px) and (max-width: 1200px) and (min-height: 1700px) and (max-height: 2100px),
+       (min-width: 1220px) and (max-width: 1320px) and (min-height: 640px) and (max-height: 780px),
+       (min-width: 680px) and (max-width: 820px) and (min-height: 1100px) and (max-height: 1400px) {
+
+    /* Side rail: big enough for a child's finger, still fits a 1080-tall screen. */
+    #side-nav {
+        width: 72px;
+        gap: 4px;
+        padding-top: 8px;
+        padding-bottom: 12px;
+        scrollbar-width: thin;
+        scrollbar-color: rgba(148, 163, 184, 0.45) transparent;
+    }
+    #side-nav.side-nav-collapsed { transform: translateX(-72px); }
+    .side-nav-btn,
+    a.side-nav-link.side-nav-btn,
+    #side-nav #adult-lock-btn {
+        width: 52px;
+        height: 52px;
+        min-width: 52px;
+        min-height: 52px;
+        line-height: 52px;
+        font-size: 1.35rem;
+        border-radius: 12px;
+    }
+    #side-nav-toggle {
+        left: 72px;
+        width: 32px;
+        height: 88px;
+        font-size: 0.95rem;
+        color: rgba(226, 232, 240, 0.85);
+    }
+    body { padding-left: 108px; }
+    body.side-nav-body-collapsed { padding-left: 40px; }
+    body.side-nav-body-collapsed #side-nav-toggle { left: 0; }
+
+    #theme-toggle-btn,
+    .header-notif-btn,
+    .mute-toggle {
+        width: 48px !important;
+        height: 48px !important;
+        min-width: 48px;
+        min-height: 48px;
+    }
+    #weather-expand-btn {
+        min-width: 48px !important;
+        min-height: 44px !important;
+        opacity: 0.95 !important;
+        font-size: 1.15rem !important;
+        padding: 8px 12px !important;
+    }
+    .header-nav-actions a,
+    .header-quick-add-btn,
+    #adult-lock-btn {
+        min-height: 48px;
+    }
+    .dash-arrange-btn,
+    .dash-layout-reset-btn {
+        min-height: 48px;
+        padding: 8px 16px;
+        font-size: 1rem;
+    }
+    .gcal-view-switch-btn {
+        width: 48px;
+        height: 44px;
+        font-size: 1.05rem;
+    }
+
+    /* Pressed, not hovered. Opacity only, so a stuck :hover cannot leave a card shifted. */
+    #kanban .column:hover,
+    .reward-card:hover,
+    .dashboard-card:hover,
+    .dash-tile:hover,
+    .meal-day-card:hover {
+        transform: none;
+    }
+    /* A touch WebView keeps :hover after the finger lifts. Match the resting card. */
+    .reward-card:hover { box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1); }
+    #kanban .column:hover { box-shadow: 0 4px 20px rgba(0, 0, 0, 0.18), 0 1px 4px rgba(0, 0, 0, 0.1); }
+    [data-theme="dark"] .dashboard-card:hover {
+        background: rgba(30, 41, 59, 0.95) !important;
+        border-color: rgba(255, 255, 255, 0.08) !important;
+        box-shadow: 0 2px 10px rgba(0, 0, 0, 0.22);
+    }
+    [data-theme="light"] .dashboard-card:hover {
+        background: rgba(255, 255, 255, 0.96) !important;
+        border-color: rgba(15, 23, 42, 0.08) !important;
+        box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+    }
+    .column,
+    .reward-card,
+    .dashboard-card,
+    .meal-day-card,
+    .incomplete-chore-item,
+    .meal-slot {
+        transition: opacity 0.12s linear;
+    }
+    .btn-complete-chore:active,
+    .btn-redeem:active,
+    .btn-delete:active,
+    .side-nav-btn:active,
+    .shopping-item:active,
+    .reward-card:active,
+    .meal-day-card:active,
+    .meal-slot-row:active,
+    .dash-tile[data-dash-nav]:active,
+    .header-nav-actions a:active,
+    .header-quick-add-btn:active,
+    .header-quick-add-item:active,
+    .gcal-view-switch-btn:active,
+    .gcal-tg-event:active,
+    #theme-toggle-btn:active,
+    #adult-lock-btn:active,
+    .header-notif-btn:active,
+    .mute-toggle:active,
+    .meal-nav-btn:active,
+    .play-launch:active {
+        opacity: 0.72;
+    }
+
+    .dashboard-grid .dash-tile {
+        scrollbar-width: none;
+    }
+    .dashboard-grid .dash-tile::-webkit-scrollbar { width: 0; height: 0; }
+
+    .empty-state { padding: 2rem 1.25rem; }
+    .empty-state p { font-size: 1.45rem; font-weight: 700; }
+    .empty-state .subtitle { font-size: 1.1rem; opacity: 0.9; }
+    .dash-empty-hint {
+        font-size: 1.15rem;
+        font-style: normal;
+        font-weight: 600;
+        text-align: center;
+        padding: 1rem 0.4rem;
+        line-height: 1.35;
+    }
+
+    .dash-photo-nav {
+        width: 52px;
+        height: 52px;
+        min-width: 52px;
+        min-height: 52px;
+        font-size: 1.15rem;
+    }
+    .dash-note-add-btn {
+        width: 44px;
+        height: 44px;
+        min-width: 44px;
+        min-height: 44px;
+        font-size: 1rem;
+    }
+
+    /* Chore columns share the width instead of sitting in a 360px strip with a scrollbar. */
+    #kanban {
+        display: grid !important;
+        grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+        gap: 16px;
+        overflow-x: hidden !important;
+    }
+    #kanban .column {
+        flex: none !important;
+        min-width: 0 !important;
+        max-width: none !important;
+        width: 100% !important;
+    }
+    .chores-to-do-header {
+        font-size: 1.15rem !important;
+        color: rgba(0, 0, 0, 0.75) !important;
+        letter-spacing: 0.12em !important;
+    }
+    .incomplete-chores-list .chore-title { font-size: 1.3rem; }
+    .btn-undo-chore { min-height: 44px; font-size: 1rem; padding: 8px 16px; }
+    .btn-delete-chore-sm {
+        min-width: 44px !important;
+        min-height: 44px !important;
+        padding: 8px !important;
+        font-size: 1.05rem !important;
+        color: #f87171 !important;
+    }
+
+    .meal-nav-btn { min-height: 48px; padding: 8px 16px; font-size: 1.05rem; }
+    .meal-day-header strong { font-size: 1.15rem; }
+    .meal-day-header span,
+    .meal-day-item-label { font-size: 0.95rem; }
+    .meal-display-value {
+        font-size: 1rem;
+        line-height: 1.25;
+        word-break: normal;
+        overflow-wrap: break-word;
+    }
+    .meal-display-empty { opacity: 0.55; }
+    /* Keep the pencil in the row so a meal name is not squeezed into a broken word. */
+    .meal-slot-row {
+        min-height: 44px;
+        padding-right: 6px;
+        align-items: center;
+        gap: 6px;
+    }
+    .meal-slot-tools {
+        position: static;
+        margin-left: auto;
+        flex-shrink: 0;
+        gap: 0;
+    }
+    .meal-edit-btn,
+    .meal-drag-cue {
+        min-width: 36px;
+        min-height: 36px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        color: rgba(255, 255, 255, 0.82);
+        font-size: 0.95rem;
+    }
+    .meal-week-display {
+        grid-template-columns: repeat(7, minmax(0, 1fr));
+        overflow-x: hidden;
+    }
+    .meal-planner-grid { min-width: 0; }
+    .meal-planner-grid-wrap { overflow-x: hidden; }
+
+    .shopping-stores-row { grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); }
+    .shopping-meal-groups-grid { grid-template-columns: 1fr; }
+    .shopping-store-header { font-size: 1.25rem; padding: 14px 16px; }
+    .shopping-store-name { overflow: visible; text-overflow: unset; }
+    .shopping-item { min-height: 56px; padding: 10px 14px; }
+    .shopping-checkbox { width: 28px; height: 28px; }
+    .shopping-item-name { font-size: 1.15rem; white-space: normal; }
+    .shopping-item-qty { font-size: 1rem; color: rgba(255, 255, 255, 0.72); }
+    .shopping-remove-btn,
+    .shopping-archive-btn,
+    .shopping-edit-btn,
+    .shopping-store-rename-btn,
+    .shopping-store-delete-btn {
+        min-width: 44px;
+        min-height: 44px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        color: rgba(255, 255, 255, 0.82);
+        font-size: 1.05rem;
+    }
+    .shopping-remove-btn:active,
+    .shopping-archive-btn:active,
+    .shopping-edit-btn:active { opacity: 0.72; }
+
+    .reward-title-modern { font-size: 1.4rem; }
+    .btn-redeem,
+    .btn-delete { min-height: 52px; font-size: 1.1rem; }
+    .rewards-grid { grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 1.25rem; }
+    .assignee-avatar { width: 48px; height: 48px; }
+
+    .gcal-day-name { font-size: 1.05rem; }
+    .gcal-day-date { font-size: 0.95rem; }
+    .gcal-hour-label { font-size: 0.85rem; }
+    .gcal-tg-event-title { font-size: 0.95rem; }
+    .gcal-tg-event-time { font-size: 0.85rem; }
+    .gcal-allday-chip { font-size: 0.9rem; padding: 4px 8px; }
+    .gcal-timegrid-scroll {
+        max-height: min(68vh, 720px);
+        scrollbar-width: thin;
+        scrollbar-color: rgba(148, 163, 184, 0.45) transparent;
+    }
+    .gcal-day-header,
+    .gcal-day-col { min-width: 0; }
+    .gcal-timegrid-header,
+    .gcal-timegrid-body { overflow-x: hidden; }
+
+    .section-title { font-size: 1.7rem; }
+    .visual-timer-mini-digits { font-size: 1.45rem; }
+    .visual-timer-svg { filter: none; }
+    .star-sparkle-anim { filter: none; }
+    .play-launch { font-size: 1.2rem; }
+}
+
+/* Full HD landscape: type you can read from across the kitchen. */
+@media (min-width: 1800px) and (max-width: 2000px) and (min-height: 900px) and (max-height: 1200px) {
+    .section-title,
+    h2.dashboard-section-title { font-size: 2rem; }
+    .dashboard-card-title { font-size: 1.55rem; margin-bottom: 12px; }
+    .dash-person-row { min-height: 58px; gap: 14px; padding: 8px 0; }
+    .dash-person-avatar { width: 52px; height: 52px; }
+    .dash-person-name { font-size: 1.4rem; }
+    .dash-person-chores {
+        font-size: 1.15rem;
+        white-space: normal;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+    }
+    .dash-person-badge { font-size: 1.05rem; padding: 6px 12px; }
+    .dash-meal-row,
+    .dash-event-row,
+    .dash-reward-row { font-size: 1.2rem; min-height: 48px; padding: 8px 0; }
+    .dash-meal-label,
+    .dash-event-time { font-size: 1rem; }
+    .dash-reward-thumb { width: 44px; height: 44px; }
+    .dash-reward-points { font-size: 1.1rem; }
+    .dash-empty-hint { font-size: 1.25rem; }
+    .dash-note-color-dot { width: 28px; height: 28px; }
+    .incomplete-chores-list .chore-title { font-size: 1.45rem; }
+    .column-header .name { font-size: 1.7rem; }
+    .points-display .chore-points-badge { font-size: clamp(1.6rem, 2.4vw, 2.3rem); }
+    #kanban { grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
+}
+
+/* Full HD portrait: two readable columns, chores and notes across the width. */
+@media (min-width: 1000px) and (max-width: 1200px) and (min-height: 1700px) and (max-height: 2100px) {
+    .section-title,
+    h2.dashboard-section-title { font-size: 1.85rem; }
+    .dashboard-card-title { font-size: 1.45rem; }
+    .dash-person-row { min-height: 56px; }
+    .dash-person-avatar { width: 48px; height: 48px; }
+    .dash-person-name { font-size: 1.3rem; }
+    .dash-person-chores {
+        font-size: 1.1rem;
+        white-space: normal;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+    }
+    .dash-meal-row,
+    .dash-event-row,
+    .dash-reward-row { font-size: 1.15rem; min-height: 48px; }
+    .dashboard-grid .dash-tile { grid-column: span 6 !important; }
+    .dashboard-grid .dash-tile[data-dash-id="tasks"],
+    .dashboard-grid .dash-tile[data-dash-id="notes"] { grid-column: 1 / -1 !important; }
+    #kanban { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .header-content { row-gap: 0.4rem !important; }
+}
+
+/* Short hdpi landscape: keep one row of chores, do not grow type past the 720px height. */
+@media (min-width: 1220px) and (max-width: 1320px) and (min-height: 640px) and (max-height: 780px) {
+    #kanban { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+    .dashboard-card-title { font-size: 1.15rem; }
+    .dash-person-name { font-size: 1.05rem; }
+    .dash-person-chores { font-size: 0.95rem; }
+    .gcal-timegrid-scroll { max-height: min(52vh, 420px); }
+}
+
+/* Tall hdpi portrait stacks the dashboard the way the phone layout does. */
+@media (min-width: 680px) and (max-width: 820px) and (min-height: 1100px) and (max-height: 1400px) {
+    .dashboard-grid .dash-tile { grid-column: 1 / -1 !important; }
+    .dashboard-grid .dash-tile[data-dash-id="timer"],
+    .dashboard-grid .dash-tile[data-dash-id="play"] { grid-column: span 6 !important; }
+    #kanban { grid-template-columns: 1fr; }
+    .header-nav-actions { flex-wrap: wrap; justify-content: flex-end; }
+}
+
+/* A touch screen has no hover. Show the controls that used to appear only then. */
+@media (hover: none), (pointer: coarse) {
+    .dash-note-del {
+        opacity: 1;
+        width: 40px;
+        height: 40px;
+        font-size: 1rem;
+    }
+    .dash-note-text { padding-right: 40px; }
+    #kanban .column:hover,
+    .reward-card:hover,
+    .dashboard-card:hover,
+    .avatar:hover,
+    .chore:hover {
+        transform: none;
+    }
+    .dash-sticky-note:hover { transform: rotate(var(--tilt, -1deg)); }
+    .side-nav-btn:hover,
+    a.side-nav-link.side-nav-btn:hover { transform: none; }
+}
+
+/* Lite mode: the screensaver setting, or 3 GB / two cores and under.
+   Looping motion stops. A short opacity press above is kept. */
+html.cr-lite .celebration-title,
+html.cr-lite .celebration-avatar,
+html.cr-lite .celebration-content::before,
+html.cr-lite .confetti,
+html.cr-lite .sparkle,
+html.cr-lite .all-done-emoji,
+html.cr-lite .no-chores-emoji,
+html.cr-lite .skeleton,
+html.cr-lite .star-sparkle-anim,
+html.cr-lite .reward-streamer {
+    animation: none !important;
+}
+html.cr-lite .visual-timer-svg,
+html.cr-lite .star-sparkle-anim {
+    filter: none;
+}
+html.cr-lite .meal-day-card-today { box-shadow: none; }
+html.cr-lite .column:hover,
+html.cr-lite .reward-card:hover,
+html.cr-lite .dashboard-card:hover {
+    transform: none;
+}
